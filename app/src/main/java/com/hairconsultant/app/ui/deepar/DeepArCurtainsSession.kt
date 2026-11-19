@@ -193,6 +193,19 @@ class DeepArCurtainsSession(
         Log.i(TAG, "DeepAR initialized; effect=$effectUri")
     }
 
+    /**
+     * The newer dashboard effects carry a second head occluder ([EXTRA_OCCLUDER]) that sits in
+     * front of the hair: facing the camera the hair is hidden, and it only shows once the user
+     * turns their head. Tested on-device: switching just that one off shows the whole style, while
+     * the first occluder keeps hiding the back of the hair behind the face, as intended. Effects
+     * without it are left alone.
+     */
+    private fun hideExtraOccluder() {
+        val ar = deepAR ?: return
+        runCatching { ar.changeParameterBool(EXTRA_OCCLUDER, "", "enabled", false) }
+            .onFailure { Log.w(TAG, "Couldn't switch off $EXTRA_OCCLUDER: ${it.message}") }
+    }
+
     override fun error(errorType: ARErrorType?, message: String?) {
         val text = message ?: errorType?.name ?: "Unknown DeepAR error"
         Log.e(TAG, "DeepAR error type=$errorType msg=$text")
@@ -201,7 +214,9 @@ class DeepArCurtainsSession(
 
     override fun effectSwitched(slot: String?) {
         Log.i(TAG, "Effect switched: $slot")
-        if (!released.get()) onStatus("Effect live — move your head")
+        if (released.get()) return
+        hideExtraOccluder()
+        onStatus("Effect live")
     }
 
     override fun faceVisibilityChanged(faceVisible: Boolean) {
@@ -367,5 +382,7 @@ class DeepArCurtainsSession(
     companion object {
         private const val TAG = "DeepArCurtains"
         private const val BUFFER_COUNT = 2
+        /** The second head occluder in the newer effects; see [hideExtraOccluder]. */
+        private const val EXTRA_OCCLUDER = "HeadOccluder_2"
     }
 }
