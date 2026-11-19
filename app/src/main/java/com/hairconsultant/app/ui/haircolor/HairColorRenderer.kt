@@ -307,11 +307,13 @@ void main() {
 """
 
         // The segmenter's mask is soft but blobby, it's computed on a small copy of the picture,
-        // and it shimmers from frame to frame. Each tap of the mask is weighted by how close its
-        // picture colour is to this pixel's (and by distance), so the matte edge follows real edges
-        // in the picture (strands, hairline) instead of the mask's coarse guess. The wide, gentle
-        // ramp at the end lets the dye fade out over the outer strands rather than stop at a line,
-        // which is what made the mask visible.
+        // and it shimmers from frame to frame. Two things are taken from the taps around each pixel:
+        //  - avg: the mask, weighted by how close each tap's picture colour is to this pixel's (and
+        //    by distance), so the edge follows real edges in the picture instead of the mask's guess.
+        //  - grow: the strongest mask among taps that look like this pixel. It carries the hair
+        //    label out to strands of the same colour the mask missed (crown, flyaways), but not
+        //    onto a wall or skin of a different colour.
+        // Missing those strands is what gave the dye a hard, cut-out outline.
         const val MATTE_FRAGMENT = """#version 300 es
 precision mediump float;
 uniform sampler2D uFrame;
@@ -326,17 +328,21 @@ void main() {
     vec3 here = texture(uFrame, vUv).rgb;
     float sum = 0.0;
     float weight = 0.0;
+    float grow = 0.0;
     for (int y = -2; y <= 2; y++) {
         for (int x = -2; x <= 2; x++) {
             vec2 off = vec2(float(x), float(y));
-            vec2 uv = vUv + off * uTexel * 1.5;
+            vec2 uv = vUv + off * uTexel * 2.0;
             vec3 d = texture(uFrame, uv).rgb - here;
-            float w = exp(-dot(d, d) / 0.015) * exp(-dot(off, off) / 4.5);
-            sum += texture(uMask, uv).r * w;
+            float similar = exp(-dot(d, d) / 0.012);
+            float mask = texture(uMask, uv).r;
+            float w = similar * exp(-dot(off, off) / 4.5);
+            sum += mask * w;
             weight += w;
+            grow = max(grow, mask * similar);
         }
     }
-    float matte = smoothstep(0.35, 0.8, sum / weight);
+    float matte = smoothstep(0.3, 0.75, max(sum / weight, grow * 0.85));
     // Small frame-to-frame changes are flicker and get averaged away; big ones are the head
     // actually moving and are taken at once, so the matte never trails behind.
     float prev = texture(uPrev, vUv).r;
@@ -345,13 +351,23 @@ void main() {
 }
 """
 
-        // The lightness remap and chroma are a port of HairColorMath.remapL / chromaScale: change one,
-        // change the other. The smoothing (DETAIL) and the edge guard are shader-only.
+        // The lightness remap (including its highlight cap and LIT_OFFSET) and chroma are a port of
+        // HairColorMath.remapL / chromaScale: change one, change the other. The smoothing (DETAIL),
+        // the shine-only-inside rule, the hair guard and the outline handling are shader-only.
         const val DYE_FRAGMENT = """#version 300 es
 precision highp float;
 // How much of the hair's fine light/dark detail survives the dye: 1 keeps all of it (and all the
-// camera grain), lower is silkier. 0.35 is close to the smooth look of social-app hair filters.
-const float DETAIL = 0.35;
+// camera grain), lower is smoother. Each strand keeping its own light and dark is what makes a
+// recolour read as real hair (Google's hair recolouring maps every pixel's own intensity); lower
+// values flatten the colour into paint. 0.85 keeps the strands and trims only some grain.
+const float DETAIL = 0.85;
+// Highlight cap, as in HairColorMath.remapL: lightness above the shade's own by more than KNEE is
+// compressed, so lit strands and hair-and-wall edge pixels turn a light version of the colour
+// instead of white.
+const float KNEE = 0.06;
+const float COMPRESS = 0.3;
+// HairColorMath.LIT_OFFSET: lightening puts the hair's average this far under the swatch.
+const float LIT_OFFSET = 0.08;
 uniform sampler2D uFrame;
 uniform sampler2D uMatte;
 uniform vec2 uUvScale;
@@ -433,34 +449,63 @@ void main() {
         + toOklab(texture(uFrame, uv + vec2(r2.x, -r2.y)).rgb).x
         + toOklab(texture(uFrame, uv + vec2(-r2.x, r2.y)).rgb).x;
     float base = L * 0.2 + near * 0.12 + far * 0.08;
+    float sd = max(uStdL, 0.02);
+
+    // How deep inside the hair this pixel is: about 1 well inside, falling over the last ~10-20 px
+    // before the outline. The outline is where TikTok's colour fades out into the background
+    // strand by strand (darker, losing colour), and where ours turned into a light, hard rim.
+    vec2 e1 = uTexel * 10.0;
+    vec2 e2 = uTexel * 20.0;
+    float inner = (texture(uMatte, uv + vec2(e1.x, 0.0)).r
+        + texture(uMatte, uv - vec2(e1.x, 0.0)).r
+        + texture(uMatte, uv + vec2(0.0, e1.y)).r
+        + texture(uMatte, uv - vec2(0.0, e1.y)).r
+        + texture(uMatte, uv + e2).r
+        + texture(uMatte, uv - e2).r
+        + texture(uMatte, uv + vec2(e2.x, -e2.y)).r
+        + texture(uMatte, uv + vec2(-e2.x, e2.y)).r) * 0.125;
+    float edge = 1.0 - smoothstep(0.6, 0.95, inner);
+
+    // Hair guard: pixels much brighter than the user's hair (a light wall, the forehead) are the
+    // mask overshooting or trailing a moving head, and dyeing them drew a pale band round the
+    // head. Measured on the smoothed lightness, so the hair's own shine (part of its measured
+    // spread) still takes the colour inside. Near the outline it's stricter: a pixel there that is
+    // lighter than the hair is mostly background showing between strands, so it fades out.
+    float hairLike = 1.0 - smoothstep(uMeanL + mix(2.5, 1.0, edge) * sd, uMeanL + mix(4.5, 3.0, edge) * sd, base);
+    amount *= hairLike;
+
     // Dye a mostly-smoothed lightness, with only part of the fine detail added back. In dim rooms
     // the camera's grain dominates that detail, and dyeing it as-is is what looked speckled.
     float Ls = base + (L - base) * DETAIL;
+    // What does take the dye at the outline is dyed as dark as the hair, not as light as the
+    // background mixed into it.
+    float roof = uMeanL + sd;
+    Ls = mix(Ls, min(Ls, roof), edge);
+    float broad = mix(base, min(base, roof), edge);
 
-    float sd = max(uStdL, 0.02);
-    float lift = min(uShadeLab.x - uMeanL, uMaxLift);
+    // Lightening stops LIT_OFFSET under the swatch; darkening goes all the way to it.
+    float lift = min(max(uShadeLab.x - LIT_OFFSET - uMeanL, min(uShadeLab.x - uMeanL, 0.0)), uMaxLift);
     float moved;
     if (lift >= 0.0) {
-        float shadow = smoothstep(sd, 3.0 * sd, uMeanL - base);
-        moved = Ls + lift * (1.0 - 0.45 * shadow) + (base - uMeanL) * (uGain - 1.0);
+        float shadow = smoothstep(sd, 3.0 * sd, uMeanL - broad);
+        moved = Ls + lift * (1.0 - 0.45 * shadow) + (broad - uMeanL) * (uGain - 1.0);
     } else {
         moved = Ls * ((uMeanL + lift) / max(uMeanL, 0.001));
     }
-    float spec = smoothstep(uMeanL + 2.0 * sd, uMeanL + 4.0 * sd, Ls);
+    float knee = uShadeLab.x + KNEE;
+    if (moved > knee) moved = knee + (moved - knee) * COMPRESS;
+    // Shine only counts deep inside the hair. A bright pixel at the edge is hair mixed with wall
+    // or skin; treating it as shine kept it bright and drained its colour, which drew a white rim.
+    float spec = smoothstep(uMeanL + 2.0 * sd, uMeanL + 4.0 * sd, Ls) * smoothstep(0.8, 1.0, matte);
     float newL = clamp(mix(moved, max(moved, Ls), spec), 0.0, 1.0);
     float chroma = clamp(newL / max(uShadeLab.x, 0.001), 0.0, 1.25)
         * (1.0 - 0.7 * spec)
         * (1.0 - smoothstep(0.9, 1.0, newL));
 
-    // Edge guard: near the rim of the matte, pixels much brighter than the hair (a light wall,
-    // the forehead) are the mask overshooting. Dyeing them is what drew a pale halo round the head.
-    float hairLike = 1.0 - smoothstep(uMeanL + 2.5 * sd, uMeanL + 5.0 * sd, base);
-    amount *= mix(hairLike, 1.0, smoothstep(0.85, 1.0, matte));
-
-    // Dye takes a touch less on the darkest strands, which keeps a little natural variation.
+    // Full strength inside the hair, like TikTok's: blending some of the original back in (it
+    // used to keep 2-10%) only muddied the colour with the old one.
     vec3 dyed = fromOklab(vec3(newL, uShadeLab.yz * chroma));
-    float takeUp = mix(0.9, 0.98, smoothstep(uMeanL - 2.0 * sd, uMeanL, base));
-    outColor = vec4(mix(src, dyed, amount * takeUp), 1.0);
+    outColor = vec4(mix(src, dyed, amount), 1.0);
 }
 """
     }

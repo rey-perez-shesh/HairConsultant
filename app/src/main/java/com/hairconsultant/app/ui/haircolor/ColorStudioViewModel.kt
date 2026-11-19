@@ -41,7 +41,7 @@ data class ColorStudioUiState(
     val shade: HairShade? = null,
     /** The last shade worn: what the hair keeps showing while it fades back to the user's own color. */
     val dyeShade: HairShade = HairShades.all.first(),
-    val intensity: Float = 0.85f,
+    val intensity: Float = 1f,
     val saving: Boolean = false,
     val message: StudioMessage? = null
 )

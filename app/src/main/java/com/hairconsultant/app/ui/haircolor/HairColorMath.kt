@@ -29,6 +29,20 @@ object HairColorMath {
     const val SPECULAR_DESATURATION = 0.7f
     const val MIN_STD = 0.02f
     const val MAX_CHROMA_SCALE = 1.25f
+    /**
+     * Highlight cap: lightness more than [HIGHLIGHT_KNEE] above the shade's own is compressed by
+     * [HIGHLIGHT_COMPRESS], so lit strands become a light version of the colour instead of white.
+     * Order is kept (brighter in, brighter out); real shine is restored after, in [remapL].
+     */
+    const val HIGHLIGHT_KNEE = 0.06f
+    const val HIGHLIGHT_COMPRESS = 0.3f
+    /**
+     * A shade's swatch is how a lit strand looks, so when lightening, the hair's average is placed
+     * this far below it rather than on it. Lifting the average all the way to the swatch made dyed
+     * hair a light, flat cap (measured: our purple averaged L 0.55; TikTok's red averages 0.41 at
+     * the crown and 0.32 in the ends, keeping the depth that makes it read as real hair).
+     */
+    const val LIT_OFFSET = 0.08f
 
     fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
         val t = ((x - edge0) / (edge1 - edge0)).coerceIn(0f, 1f)
@@ -90,14 +104,18 @@ object HairColorMath {
      */
     fun remapL(l: Float, baseL: Float, shade: HairShade, stats: HairStats): Float {
         val sd = max(stats.stdL, MIN_STD)
-        val lift = min(shade.l - stats.meanL, shade.maxLift)
-        val moved = if (lift >= 0f) {
+        // Lightening stops [LIT_OFFSET] under the swatch (and a shade only a little lighter than
+        // the hair leaves it as is); darkening still goes all the way to the swatch.
+        val lift = min(max(shade.l - LIT_OFFSET - stats.meanL, min(shade.l - stats.meanL, 0f)), shade.maxLift)
+        var moved = if (lift >= 0f) {
             val shadow = smoothstep(sd, 3f * sd, stats.meanL - baseL)
             l + lift * (1f - SHADOW_KEEP * shadow) + (baseL - stats.meanL) * (shade.contrastGain - 1f)
         } else {
             // Going darker behaves like pigment: everything scales down, detail included.
             l * ((stats.meanL + lift) / max(stats.meanL, 1e-3f))
         }
+        val knee = shade.l + HIGHLIGHT_KNEE
+        if (moved > knee) moved = knee + (moved - knee) * HIGHLIGHT_COMPRESS
         // Shine never gets darker than it was, or dyed-black hair reads as matte paint.
         return mix(moved, max(moved, l), specular(l, stats)).coerceIn(0f, 1f)
     }

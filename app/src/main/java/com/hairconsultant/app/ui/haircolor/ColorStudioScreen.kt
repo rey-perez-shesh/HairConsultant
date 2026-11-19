@@ -8,6 +8,7 @@ import android.net.Uri
 import android.opengl.GLSurfaceView
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.util.Size
 import androidx.camera.core.CameraSelector
@@ -108,6 +109,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.max
 
@@ -297,8 +299,15 @@ private fun HairSurface(surface: GLSurfaceView, renderer: HairColorRenderer) {
 }
 
 /**
- * Front camera → [onPicture] every frame, each with the newest hair mask. The segmenter runs on
- * a small copy alongside, so a slow mask never holds the picture back.
+ * Front camera → hair segmenter (on a small copy of each frame) → [onPicture]. How frames are
+ * shown depends on how fast the segmenter turns out to be on this phone:
+ *  - Paired, when masks come back quickly: a frame is shown only together with the mask computed
+ *    from it, so the colour stays exactly on the hair while the head moves.
+ *  - Newest mask, when they're slow: every frame is shown straight away with the newest mask, so
+ *    the preview keeps camera speed; the colour can trail a moving head a bit.
+ *
+ * The segmenter stays on the CPU: on the GPU, MediaPipe (tasks-vision 0.10.21) aborts the whole
+ * app in native code while handing the mask back, which no Kotlin fallback can catch.
  *
  * The camera is bound once this screen is resumed, i.e. after the screen it came from has been
  * disposed. Face Scan's camera releases with `unbindAll()` on dispose, which would otherwise take
@@ -311,15 +320,44 @@ private fun CameraSource(onPicture: (HairFrame) -> Unit, onStatus: (StudioStatus
     DisposableEffect(lifecycleOwner) {
         val executor = Executors.newSingleThreadExecutor()
         val main = Handler(Looper.getMainLooper())
-        // Every camera frame is shown straight away with the newest mask, instead of waiting for
-        // the detector, so the preview runs at camera speed. The mask may be a frame or two old;
-        // the renderer snaps it to the current picture's edges and steadies it, which hides that.
         val latestMask = AtomicReference<HairMask?>()
+        /** Paired mode: the full-size frame whose mask is being computed, shown when it's back. */
+        val inFlight = AtomicReference<Bitmap?>()
         val detecting = AtomicBoolean(false)
+        val detectStartedAt = AtomicLong(0L)
+        /** Running average of how long a mask takes to come back, in ms (0 = not measured yet). */
+        val maskMs = AtomicLong(0L)
+        val paired = AtomicBoolean(false)
+        val restart = AtomicBoolean(true)
         val tracker = HairTracker(patience = 4, onStatus = onStatus)
-        var restart = true
+        val lastLog = AtomicLong(0L)
+
+        // Called from the camera thread and the segmenter's thread; the tracker isn't thread-safe.
+        fun deliver(frame: Bitmap, mask: HairMask?) = synchronized(tracker) {
+            if (mask == null) {
+                // First mask not back yet: show the plain camera meanwhile.
+                onPicture(HairFrame(frame, null, 0, 0, HairStats.Default, restart.get()))
+            } else {
+                onPicture(tracker.frame(frame, mask, restart.getAndSet(false)))
+            }
+        }
+
         val segmenter = LiveHairSegmenter(context.applicationContext, softConfidence = true) { mask ->
+            val now = SystemClock.uptimeMillis()
+            val took = now - detectStartedAt.get()
+            val avg = maskMs.get()
+            val next = if (avg == 0L) took else (avg * 4 + took) / 5
+            maskMs.set(next)
+            // Some slack between switching on and off, so it doesn't flip back and forth.
+            if (!paired.get() && next <= PAIRED_ENTER_MS) paired.set(true)
+            else if (paired.get() && next > PAIRED_LEAVE_MS) paired.set(false)
+            if (now - lastLog.get() > 3_000L) {
+                lastLog.set(now)
+                Log.i(TAG, "mask $next ms, paired=${paired.get()}, hair=${mask != null}")
+            }
+
             if (mask != null) latestMask.set(mask)
+            inFlight.getAndSet(null)?.let { frame -> deliver(frame, mask ?: latestMask.get()) }
             detecting.set(false)
         }
         if (!segmenter.isReady) onStatus(StudioStatus.UNAVAILABLE)
@@ -345,6 +383,13 @@ private fun CameraSource(onPicture: (HairFrame) -> Unit, onStatus: (StudioStatus
                     onPicture(HairFrame(upright, null, 0, 0, HairStats.Default))
                     return@setAnalyzer
                 }
+                val now = SystemClock.uptimeMillis()
+                // A frame the segmenter never answers must not stall it for good.
+                if (detecting.get() && now - detectStartedAt.get() > STALL_MS) {
+                    inFlight.getAndSet(null)?.recycle()
+                    detecting.set(false)
+                }
+                val pairedNow = paired.get()
                 // The detector gets a small copy: its model works at 512 px anyway, and a small
                 // mask is far cheaper to read back. The renderer scales it up against the picture.
                 if (detecting.compareAndSet(false, true)) {
@@ -355,16 +400,21 @@ private fun CameraSource(onPicture: (HairFrame) -> Unit, onStatus: (StudioStatus
                         max(1, (upright.height * scale).toInt()),
                         true
                     )
-                    if (!segmenter.detect(small)) detecting.set(false)
+                    detectStartedAt.set(now)
+                    if (pairedNow) inFlight.set(upright)
+                    if (segmenter.detect(small)) {
+                        if (pairedNow) return@setAnalyzer // shown with its own mask when that's back
+                    } else {
+                        inFlight.set(null)
+                        detecting.set(false)
+                    }
+                } else if (pairedNow) {
+                    // Still working on an earlier frame: skip this one rather than show it with
+                    // a mask from a different moment.
+                    upright.recycle()
+                    return@setAnalyzer
                 }
-                val mask = latestMask.get()
-                if (mask == null) {
-                    // First mask not back yet: show the plain camera meanwhile.
-                    onPicture(HairFrame(upright, null, 0, 0, HairStats.Default, restart))
-                } else {
-                    onPicture(tracker.frame(upright, mask, restart))
-                    restart = false
-                }
+                deliver(upright, latestMask.get())
             } finally {
                 proxy.close()
             }
@@ -402,6 +452,7 @@ private fun CameraSource(onPicture: (HairFrame) -> Unit, onStatus: (StudioStatus
             runCatching { provider?.unbind(analysis) }
             analysis.clearAnalyzer()
             runCatching { segmenter.close() }
+            inFlight.getAndSet(null)?.recycle()
             executor.shutdown()
         }
     }
@@ -612,3 +663,13 @@ private const val MAX_PHOTO_SIDE = 1600
 
 /** Long side of the copy sent to the live hair detector. */
 private const val SEGMENT_SIDE = 384
+
+/**
+ * Masks coming back within this many ms switch the camera to paired mode (each frame shown with
+ * its own mask, about 25 fps or better); above [PAIRED_LEAVE_MS] it goes back to newest-mask mode.
+ */
+private const val PAIRED_ENTER_MS = 40L
+private const val PAIRED_LEAVE_MS = 55L
+
+/** A mask that hasn't come back after this long is given up on. */
+private const val STALL_MS = 1_000L

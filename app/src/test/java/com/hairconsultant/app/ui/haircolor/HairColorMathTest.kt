@@ -54,6 +54,17 @@ class HairColorMathTest {
     }
 
     @Test
+    fun lighteningStopsUnderTheSwatchSoTheHairKeepsItsDepth() {
+        val out = HairColorMath.remapL(blackHair.meanL, blackHair.meanL, blue, blackHair)
+        assertEquals(blue.l - HairColorMath.LIT_OFFSET, out, 0.001f)
+
+        // A shade barely lighter than the hair leaves its average alone instead of darkening it.
+        val chestnut = HairShades.byId("chestnut")!!
+        val stats = HairStats(meanL = chestnut.l - 0.03f, stdL = 0.05f, coverage = 0.3f)
+        assertEquals(stats.meanL, HairColorMath.remapL(stats.meanL, stats.meanL, chestnut, stats), 0.001f)
+    }
+
+    @Test
     fun blondeHairGoesBlackAtItsAverage() {
         val out = HairColorMath.remapL(blondeHair.meanL, blondeHair.meanL, jetBlack, blondeHair)
         assertEquals(jetBlack.l, out, 0.001f)
