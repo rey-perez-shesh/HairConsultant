@@ -33,10 +33,13 @@ fun StageStamp(label: String, reached: Boolean) {
             .padding(horizontal = 7.dp, vertical = 3.dp)
             .clearAndSetSemantics { contentDescription = if (reached) label else "$label: not yet" }
     ) {
+        // Always one line: with large system text, the row moves a whole stamp down instead (a FlowRow).
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = if (reached) shop.fit else MaterialTheme.colorScheme.onSurfaceVariant
+            color = if (reached) shop.fit else MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

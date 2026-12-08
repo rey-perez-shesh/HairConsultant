@@ -18,6 +18,7 @@ import androidx.lifecycle.lifecycleScope
 import com.hairconsultant.app.HairConsultantApp
 import com.hairconsultant.app.R
 import com.hairconsultant.app.domain.model.arFilterFavoriteId
+import com.hairconsultant.app.ui.components.buzzConfirm
 import kotlinx.coroutines.launch
 
 /**
@@ -136,8 +137,10 @@ class DeepArCurtainsActivity : ComponentActivity() {
                 setMargins(0, pad, pad, 0)
             }
             setBackgroundColor(0xCCFFFFFF.toInt())
-            setOnClickListener {
+            setOnClickListener { button ->
                 val remove = saved
+                // The same light buzz as saving a look anywhere else in the app.
+                if (!remove) button.buzzConfirm()
                 lifecycleScope.launch {
                     if (remove) repository.removeSavedLook(favoriteId) else repository.saveArFilter(uid, haircutId)
                     Toast.makeText(
