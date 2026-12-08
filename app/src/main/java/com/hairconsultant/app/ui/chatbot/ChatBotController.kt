@@ -29,7 +29,7 @@ data class ChatBotUiState(
 }
 
 /**
- * Drives the single floating AI-chatbot bottom sheet shared across Home, Face Scan and Image
+ * Drives the single AI-chatbot page ([BarberChat]) shared across Home, Face Scan and Image
  * Upload (one instance, owned by [com.hairconsultant.app.di.AppContainer], injected into every
  * screen's ViewModel) so it's the same ongoing conversation no matter which tab it's opened
  * from. Each screen's ViewModel calls [setHandler] when it becomes active so its own free-text
@@ -53,7 +53,7 @@ class ChatBotController(
     /** The user id new messages get persisted under; null while signed out (persistence is skipped). */
     private var activeUserId: String? = null
 
-    private val _state = MutableStateFlow(ChatBotUiState(messages = listOf(bot(GREETING))))
+    private val _state = MutableStateFlow(ChatBotUiState(messages = listOf(greeting())))
     val state: StateFlow<ChatBotUiState> = _state
 
     init {
@@ -65,12 +65,12 @@ class ChatBotController(
     private suspend fun loadHistoryFor(userId: String?) {
         activeUserId = userId
         if (userId == null) {
-            _state.update { ChatBotUiState(messages = listOf(bot(GREETING))) }
+            _state.update { ChatBotUiState(messages = listOf(greeting())) }
             return
         }
         runCatching { chatHistoryRepository.restoreFromRemoteIfEmpty(userId) }
         val history = chatHistoryRepository.observeHistory(userId).first()
-        _state.update { ChatBotUiState(messages = history.ifEmpty { listOf(bot(GREETING)) }) }
+        _state.update { ChatBotUiState(messages = history.ifEmpty { listOf(greeting()) }) }
     }
 
     fun setHandler(handler: suspend (String) -> Unit) {
@@ -162,6 +162,9 @@ class ChatBotController(
         timestampEpochMillis = System.currentTimeMillis()
     )
 
+    /** The first message of a new conversation, with starter chips so nobody faces an empty box. */
+    private fun greeting() = bot(GREETING, quickReplies = STARTERS)
+
     private fun bot(text: String, haircutOptions: List<Haircut> = emptyList(), quickReplies: List<String> = emptyList()) = ChatMessage(
         id = UUID.randomUUID().toString(),
         sender = ChatSender.BOT,
@@ -173,5 +176,6 @@ class ChatBotController(
 
     private companion object {
         const val GREETING = "Hi! I'm your AI hairstylist. Scan your face or upload a photo and I'll suggest cuts that fit you."
+        val STARTERS = listOf("Something easy to keep", "Shorter on the sides", "What suits my face?")
     }
 }

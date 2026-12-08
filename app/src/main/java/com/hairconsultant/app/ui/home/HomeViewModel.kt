@@ -152,6 +152,8 @@ class HomeViewModel(
 
     /** The preview's "Try It On" button: closes the preview and opens the live camera filter. */
     fun onTryOnClicked(haircut: Haircut) {
+        // The camera opens under the chat's page, so the chat steps aside when the try-on starts there.
+        chatBot.setOpen(false)
         _uiState.update { it.copy(selectedHaircut = null, cameraTryOnHaircut = haircut) }
     }
 

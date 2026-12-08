@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -149,7 +150,8 @@ fun ProfileScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            // Shrinks above the keyboard, so the feedback box can scroll into view while typing.
+            modifier = Modifier.fillMaxSize().imePadding(),
             // Clear of the raised Scan button on the tab bar.
             contentPadding = PaddingValues(bottom = ShopSpacing.Section + RaisedScanOverhang),
             verticalArrangement = Arrangement.spacedBy(ShopSpacing.Item)

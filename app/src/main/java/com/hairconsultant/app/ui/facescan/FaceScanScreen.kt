@@ -54,9 +54,9 @@ import androidx.compose.ui.unit.dp
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.google.accompanist.permissions.isGranted
 import com.google.accompanist.permissions.rememberPermissionState
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import com.hairconsultant.app.ui.chatbot.BarberChat
 import com.hairconsultant.app.data.analysis.FaceOverlayFrame
-import com.hairconsultant.app.ui.chatbot.ChatBotSheet
-import com.hairconsultant.app.ui.chatbot.rememberChatBotSheetState
 import com.hairconsultant.app.ui.components.ChatIconButton
 import com.hairconsultant.app.ui.components.OverlayButton
 import com.hairconsultant.app.ui.components.OverlayIconButton
@@ -73,7 +73,6 @@ import kotlinx.coroutines.launch
 fun FaceScanScreen(viewModel: FaceScanViewModel, onOpenColorStudio: () -> Unit) {
     val uiState by viewModel.uiState.collectAsState()
     val chatState by viewModel.chatState.collectAsState()
-    val sheetState = rememberChatBotSheetState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val cameraPermissionState = rememberPermissionState(Manifest.permission.CAMERA)
@@ -119,7 +118,8 @@ fun FaceScanScreen(viewModel: FaceScanViewModel, onOpenColorStudio: () -> Unit) 
         viewModel.clearTryOn()
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    // While the chat covers the camera, the camera's controls are out of reach for TalkBack too.
+    Box(modifier = Modifier.fillMaxSize().then(if (chatState.isOpen) Modifier.clearAndSetSemantics { } else Modifier)) {
         if (cameraPermissionState.status.isGranted) {
             CameraPreview(
                 landmarkStore = viewModel.landmarkStore,
@@ -289,17 +289,17 @@ fun FaceScanScreen(viewModel: FaceScanViewModel, onOpenColorStudio: () -> Unit) 
         }
     }
 
-    if (chatState.isOpen) {
-        ChatBotSheet(
-            state = chatState,
-            sheetState = sheetState,
-            onDismiss = { viewModel.chatBot.setOpen(false) },
-            onInputChange = viewModel.chatBot::updateInput,
-            onSend = { scope.launch { viewModel.chatBot.sendCurrentInput() } },
-            onHaircutSelected = viewModel::onHaircutTryOn,
-            onQuickReplySelected = viewModel::onQuickReply
-        )
-    }
+    BarberChat(
+        state = chatState,
+        onDismiss = { viewModel.chatBot.setOpen(false) },
+        onInputChange = viewModel.chatBot::updateInput,
+        onSend = { scope.launch { viewModel.chatBot.sendCurrentInput() } },
+        onQuickReplySelected = viewModel::onQuickReply,
+        onOpenHaircut = viewModel::onHaircutTryOn,
+        onTryOn = viewModel::onHaircutTryOn,
+        faceShape = uiState.scanResult?.faceShape,
+        canTryOn = HairstyleArCatalog::canTryOn
+    )
 }
 
 /**

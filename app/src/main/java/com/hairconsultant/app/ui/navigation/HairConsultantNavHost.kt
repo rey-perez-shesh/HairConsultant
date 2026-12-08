@@ -9,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -20,11 +21,13 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.hairconsultant.app.ui.intro.IntroScreen
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import androidx.compose.ui.graphics.luminance
@@ -78,6 +81,9 @@ fun HairConsultantNavHost(container: AppContainer) {
     val currentRoute = backStackEntry?.destination?.route
     val showBottomBar = bottomNavItems.any { it.screen.route == currentRoute } &&
         currentRoute !in Screen.fullScreenRoutes
+    // The chat is a full page over the current screen, so the tab bar steps aside while it's open.
+    val chatOpen by remember { container.chatBotController.state.map { it.isOpen }.distinctUntilChanged() }
+        .collectAsState(initial = container.chatBotController.state.value.isOpen)
 
     // Tabs keep their place (scroll, open screens) when left and come back to.
     val goToTab = { route: String ->
@@ -105,7 +111,7 @@ fun HairConsultantNavHost(container: AppContainer) {
             else -> MaterialTheme.colorScheme.background
         },
         bottomBar = {
-            if (showBottomBar) {
+            if (showBottomBar && !chatOpen) {
                 HairConsultantBottomBar(
                     currentRoute = currentRoute,
                     onItemSelected = { route -> if (route == currentRoute) reselectedTabs.tryEmit(route) else goToTab(route) },
@@ -140,7 +146,11 @@ fun HairConsultantNavHost(container: AppContainer) {
             navController = navController,
             startDestination = startDestination,
             modifier = if (showBottomBar) {
-                Modifier.padding(bottom = padding.calculateBottomPadding())
+                // Down to the screen's edge while the chat is open: its message bar keeps itself
+                // above the gesture bar and the keyboard. Otherwise the tab bar's height counts as
+                // already-covered keyboard space, so a text field's ime padding isn't doubled.
+                val bottom = if (chatOpen) 0.dp else padding.calculateBottomPadding()
+                Modifier.padding(bottom = bottom).consumeWindowInsets(PaddingValues(bottom = bottom))
             } else {
                 Modifier.padding(padding).consumeWindowInsets(padding)
             },
