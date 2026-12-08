@@ -153,9 +153,9 @@ fun ImageUploadScreen(viewModel: ImageUploadViewModel, onOpenColorStudio: (Uri) 
             )
             StatusBarScrim()
         } else {
-            // On a failed generation, ImageUploadViewModel's chat message tells the user it's
-            // "showing the style's reference photo instead" — this fallback is what makes that
-            // true, rather than silently redisplaying their original, unstyled photo.
+            // On a failed generation, the note at the bottom and the chat tell the user this is the
+            // style's own picture — this fallback is what makes that true, rather than silently
+            // redisplaying their original, unstyled photo.
             val fallbackUri = uiState.selectedHaircut?.takeIf { uiState.generationError != null }
                 ?.let { runCatching { Uri.parse(it.imageUrl) }.getOrNull() }
                 ?: uiState.sourceImageUri
@@ -245,6 +245,25 @@ fun ImageUploadScreen(viewModel: ImageUploadViewModel, onOpenColorStudio: (Uri) 
                 // Try again after a preview or a failed one; Save look only for a generated preview,
                 // since there's nothing of the user's own to keep before one.
                 val failed = uiState.generationError != null && uiState.selectedHaircut != null && !uiState.isGenerating
+                // Said on screen as well as in the chat, which is usually closed: a preview that missed
+                // its style, or why the style's own picture is showing instead of the person's photo.
+                val note = when {
+                    uiState.isGenerating -> null
+                    failed -> "Couldn't make this preview, so this is the style's own picture. Tap Try again."
+                    else -> uiState.previewNote
+                }
+                if (note != null) {
+                    Text(
+                        text = note,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = OnShell,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(CameraScrim, MaterialTheme.shapes.large)
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                    )
+                }
                 if (uiState.lookId != null || failed) {
                     Row(
                         modifier = Modifier.align(Alignment.End),

@@ -15,5 +15,12 @@ import android.net.Uri
  * local.properties (see app/build.gradle.kts) so it never gets committed.
  */
 interface GeminiImageRepository {
-    suspend fun generateHaircutPreview(sourceImageUri: Uri, referenceImageUri: Uri?, prompt: String): Result<Uri>
+    suspend fun generateHaircutPreview(sourceImageUri: Uri, referenceImageUri: Uri?, prompt: String): Result<HaircutPreview>
 }
+
+/**
+ * A generated preview at [uri]. [keptHair] is true when the model left the person's own hair in
+ * place even after a firmer retry, so the picture may not show the style; it is still the person's
+ * photo, which reads better than the style's catalog cutout, so the caller shows it with a note.
+ */
+data class HaircutPreview(val uri: Uri, val keptHair: Boolean = false)

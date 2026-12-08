@@ -42,6 +42,7 @@ import com.hairconsultant.app.ui.chatbot.ChatBotController
 import com.hairconsultant.app.ui.chatbot.ChatBotUiState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -76,6 +77,8 @@ data class ImageUploadUiState(
     val generatedImageUri: Uri? = null,
     /** The id the preview on screen is, or would be, saved to Favorites under; null when none is showing. */
     val lookId: String? = null,
+    /** Shown over a preview that may not match its style (the AI kept the person's hair or length). */
+    val previewNote: String? = null,
     val generationError: String? = null,
     val remoteSourceImageUrl: String? = null,
     val remoteResultImageUrl: String? = null
@@ -139,11 +142,18 @@ class ImageUploadViewModel(
         analyzePhoto(uri)
     }
 
+    /**
+     * The photo analysis running now. A newer photo, a rescan or another sign-in cancels it, so an
+     * earlier photo's result can't land on the one on screen (Change photo works mid-analysis).
+     */
+    private var analysisJob: Job? = null
+
     private fun analyzePhoto(uri: Uri) {
+        analysisJob?.cancel()
         chatBot.setOpen(true)
         consultationStartedAt = System.currentTimeMillis()
         chatBot.pushBotMessage("Got your photo! Analyzing your face shape and hair now...")
-        viewModelScope.launch {
+        analysisJob = viewModelScope.launch {
             try {
                 val result = faceAnalyzer.analyzeImage(uri).withLengthLabelFor(profileGender())
                 _uiState.update { it.copy(stage = ImageUploadStage.CONFIRM_RESULT, scanResult = result) }
@@ -157,6 +167,9 @@ class ImageUploadViewModel(
                         "If I got anything wrong, tap \"$FIX_SCAN_LABEL\".",
                     quickReplies = listOf(CONFIRM_LABEL, CONSULT_LABEL, FIX_SCAN_LABEL)
                 )
+            } catch (error: CancellationException) {
+                // Replaced by a newer analysis: that one reports, this one stays quiet.
+                throw error
             } catch (error: NoFaceDetectedException) {
                 _uiState.update { it.copy(stage = ImageUploadStage.IDLE) }
                 chatBot.pushBotMessage(error.message ?: "I couldn't find a face in that photo. Try another one.")
@@ -390,6 +403,7 @@ class ImageUploadViewModel(
                 isGenerating = false,
                 generatedImageUri = null,
                 lookId = null,
+                previewNote = null,
                 generationError = null,
                 remoteResultImageUrl = null
             )
@@ -494,10 +508,11 @@ class ImageUploadViewModel(
 
     /**
      * A preview already generated for the current photo: the local file, its Storage URL once
-     * uploaded, and the id it's saved to Favorites under if the user keeps it.
+     * uploaded, the id it's saved to Favorites under if the user keeps it, and its on-screen note.
      */
     private data class Preview(
         val localUri: Uri,
+        val note: String? = null,
         val remoteUrl: String? = null,
         val lookId: String = SAVED_LOOK_ID_PREFIX + UUID.randomUUID()
     )
@@ -518,6 +533,7 @@ class ImageUploadViewModel(
         // mustn't inherit the last account's photo and picks.
         viewModelScope.launch {
             authRepository.currentUser.map { it?.uid }.distinctUntilChanged().drop(1).collect {
+                analysisJob?.cancel()
                 consultationId = UUID.randomUUID().toString()
                 previews.clear()
                 generating.clear()
@@ -540,6 +556,7 @@ class ImageUploadViewModel(
                     isGenerating = false,
                     generatedImageUri = cached.localUri,
                     lookId = cached.lookId,
+                    previewNote = cached.note,
                     generationError = null,
                     remoteResultImageUrl = cached.remoteUrl
                 )
@@ -553,6 +570,7 @@ class ImageUploadViewModel(
                 isGenerating = true,
                 generatedImageUri = null,
                 lookId = null,
+                previewNote = null,
                 generationError = null,
                 remoteResultImageUrl = null
             )
@@ -565,7 +583,7 @@ class ImageUploadViewModel(
             var result = geminiImageRepository.generateHaircutPreview(sourceUri, referenceUri, prompt)
             // The model tends to restyle the top and keep the person's own length, so the result's
             // length is measured against the cut: one retry that says so, then an honest note.
-            var tooLong = result.getOrNull()?.let { lengthMismatch(haircut, it) }
+            var tooLong = result.getOrNull()?.let { lengthMismatch(haircut, it.uri) }
             if (tooLong != null) {
                 Log.d(TAG, "\"${haircut.name}\" preview too long ($tooLong); retrying once")
                 val retry = geminiImageRepository.generateHaircutPreview(
@@ -574,24 +592,44 @@ class ImageUploadViewModel(
                 )
                 if (retry.isSuccess) {
                     result = retry
-                    tooLong = retry.getOrNull()?.let { lengthMismatch(haircut, it) }
+                    tooLong = retry.getOrNull()?.let { lengthMismatch(haircut, it.uri) }
                 }
             }
             generating.remove(key)
             // The user may have picked a new photo or moved to another style while this ran.
             if (_uiState.value.sourceImageUri != sourceUri) return@launch
             val stillSelected = _uiState.value.selectedHaircut?.id == haircut.id
-            result.onSuccess { generatedUri ->
-                val preview = Preview(generatedUri).also { previews[key] = it }
+            result.onSuccess { generated ->
+                val generatedUri = generated.uri
+                // A miss is still shown, on the person's own photo, with a note on screen saying so.
+                val note = when {
+                    generated.keptHair ->
+                        "The AI kept most of your own hair this time, so this may not look like a ${haircut.name}. " +
+                            "Tap Try again for another attempt."
+                    tooLong != null ->
+                        "This didn't fully match a ${haircut.name}: $tooLong. Tap Try again for another attempt."
+                    else -> null
+                }
+                val preview = Preview(generatedUri, note).also { previews[key] = it }
                 if (stillSelected) {
                     _uiState.update {
-                        it.copy(isGenerating = false, generatedImageUri = generatedUri, lookId = preview.lookId)
+                        it.copy(
+                            isGenerating = false,
+                            generatedImageUri = generatedUri,
+                            lookId = preview.lookId,
+                            previewNote = note
+                        )
                     }
                     chatBot.pushBotMessage(
-                        tooLong?.let {
-                            "Heads up: this preview didn't fully match a ${haircut.name}: $it, so it kept more of " +
-                                "your current length than the cut has. Tap Try again for another attempt."
-                        } ?: "Here's your new look!"
+                        when {
+                            generated.keptHair ->
+                                "Heads up: the AI kept most of your own hair in this one, so it may not look like a " +
+                                    "${haircut.name}. Tap Try again for another attempt."
+                            tooLong != null ->
+                                "Heads up: this preview didn't fully match a ${haircut.name}: $tooLong, so it kept more of " +
+                                    "your current length than the cut has. Tap Try again for another attempt."
+                            else -> "Here's your new look!"
+                        }
                     )
                 }
                 uploadResultAndPersist(haircut, key, generatedUri)

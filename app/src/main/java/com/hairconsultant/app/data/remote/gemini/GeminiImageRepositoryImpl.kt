@@ -56,7 +56,7 @@ class GeminiImageRepositoryImpl(
         sourceImageUri: Uri,
         referenceImageUri: Uri?,
         prompt: String
-    ): Result<Uri> {
+    ): Result<HaircutPreview> {
         if (!GeminiEndpoint.isConfigured) {
             return Result.failure(IllegalStateException(GeminiEndpoint.NOT_CONFIGURED_MESSAGE))
         }
@@ -67,30 +67,23 @@ class GeminiImageRepositoryImpl(
             // rather than failing outright over a missing/unreachable reference image.
             val reference = referenceImageUri?.let { readImageBytes(it) }?.let(::flattenOntoWhite)
 
-            // TEMPORARY diagnostic: what Gemini is actually sent; remove once try-on generation is fixed.
-            prompt.chunked(3000).forEach { Log.d(TAG, "prompt: $it") }
-            Log.d(
-                TAG,
-                "source=$sourceImageUri ${source.first.size}B ${source.second}; reference=$referenceImageUri " +
-                    (reference?.let { "${it.first.size}B ${it.second}" } ?: "NOT LOADED")
-            )
-            File(appContext.cacheDir, "debug_source").writeBytes(source.first)
-            reference?.let { File(appContext.cacheDir, "debug_reference.jpg").writeBytes(it.first) }
-
             var image = requestPreview(prompt, reference, source)
             // The model now and then hands the photo back with the hair untouched (often recropped
             // or zoomed), mostly for styles close to the person's current cut. One firmer retry;
-            // if that keeps the hair too, say so rather than show their own hair as the style.
-            if (keptHair(sourceImageUri, source.first, image)) {
+            // if that keeps the hair too, the picture is still returned, flagged, so the screen can
+            // say so over the person's own photo (failing here showed the style's bare cutout).
+            var unchanged = keptHair(sourceImageUri, source.first, image)
+            if (unchanged) {
                 Log.d(TAG, "result kept the hair as it was; retrying once")
                 image = runCatching { requestPreview(prompt + UNCHANGED_RETRY_NOTE, reference, source) }
                     .getOrElse { if (it is CancellationException) throw it else image }
-                if (keptHair(sourceImageUri, source.first, image)) error(UNCHANGED_MESSAGE)
+                unchanged = keptHair(sourceImageUri, source.first, image)
+                if (unchanged) Log.d(TAG, "retry kept the hair too; showing it with a note")
             }
 
             val file = File(appContext.cacheDir, "gemini_preview_${System.currentTimeMillis()}.jpg")
             file.writeBytes(image)
-            Uri.fromFile(file)
+            HaircutPreview(Uri.fromFile(file), keptHair = unchanged)
         }
     }
 
@@ -209,13 +202,6 @@ class GeminiImageRepositoryImpl(
             ?: error("Gemini response had no candidates: $responseBody")
         val parts = candidates.firstOrNull()?.jsonObject?.get("content")?.jsonObject?.get("parts")?.jsonArray
             ?: error("Gemini response had no content parts: $responseBody")
-        // TEMPORARY diagnostic, see generateHaircutPreview.
-        Log.d(
-            TAG,
-            "response: ${responseBody.length} chars, finish=${candidates.firstOrNull()?.jsonObject?.get("finishReason")}, " +
-                "images=${parts.count { it.jsonObject["inlineData"] != null }}, " +
-                "text=${parts.mapNotNull { it.jsonObject["text"]?.jsonPrimitive?.contentOrNull }}"
-        )
         val base64Data = parts.firstNotNullOfOrNull { part ->
             part.jsonObject["inlineData"]?.jsonObject?.get("data")?.jsonPrimitive?.contentOrNull
         } ?: error("Gemini response had no image data: $responseBody")
@@ -245,8 +231,6 @@ class GeminiImageRepositoryImpl(
          * shortcut: a judgement, not yet measured; each check logs its overlap, so tune it from those.
          */
         const val SAME_HAIR_OVERLAP = 0.75f
-
-        const val UNCHANGED_MESSAGE = "the AI sent your photo back twice with your hair unchanged. Tap Try again for another attempt"
     }
 
     private suspend fun OkHttpClient.await(request: Request): String = suspendCancellableCoroutine { cont ->
