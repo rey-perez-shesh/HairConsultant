@@ -31,14 +31,9 @@ import java.nio.channels.FileChannel
  */
 class FaceShapeTfliteClassifier(context: Context) : AutoCloseable {
 
-    /** TEMPORARY diagnostic: the load failure reason, surfaced in-chat since Logcat isn't visible. */
-    var loadError: String? = null
-        private set
-
     private val interpreter: Interpreter? = runCatching {
         Interpreter(loadModelFile(context, MODEL_ASSET))
     }.onFailure { error ->
-        loadError = "${error::class.qualifiedName}: ${error.message}"
         Log.i(TAG, "$MODEL_ASSET not bundled; using geometric heuristic only", error)
     }.getOrNull()?.also { model ->
         val inShape = runCatching { model.getInputTensor(0).shape()?.joinToString() }.getOrNull() ?: "?"
