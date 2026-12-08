@@ -18,6 +18,10 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.hairconsultant.app.ui.theme.LocalShopColors
+import com.hairconsultant.app.ui.theme.shellGrain
+import com.hairconsultant.app.ui.components.BarberPoleStripe
+import com.hairconsultant.app.ui.components.POLE_HEIGHT
+import androidx.compose.foundation.layout.height
 
 /**
  * The shop-front header of the signed-out screens, the same signage as Home's. The scaffold
@@ -26,10 +30,10 @@ import com.hairconsultant.app.ui.theme.LocalShopColors
 @Composable
 fun AuthHeader(title: String, subtitle: String, onBack: (() -> Unit)? = null) {
     val shop = LocalShopColors.current
+    Column(modifier = Modifier.fillMaxWidth().background(shop.shell).shellGrain(shop.shell)) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(shop.shell)
             .padding(start = if (onBack != null) 4.dp else 20.dp, end = 20.dp, top = 12.dp, bottom = 18.dp),
         verticalAlignment = Alignment.Top
     ) {
@@ -48,5 +52,7 @@ fun AuthHeader(title: String, subtitle: String, onBack: (() -> Unit)? = null) {
             )
             Text(text = subtitle, style = MaterialTheme.typography.bodyMedium, color = shop.onShellMuted)
         }
+    }
+    BarberPoleStripe(modifier = Modifier.fillMaxWidth().height(POLE_HEIGHT))
     }
 }

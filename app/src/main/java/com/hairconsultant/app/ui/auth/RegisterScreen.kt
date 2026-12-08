@@ -1,5 +1,13 @@
 package com.hairconsultant.app.ui.auth
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +29,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.outlined.Cake
+import androidx.compose.material.icons.outlined.Email
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -48,11 +59,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -66,22 +73,33 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun RegisterScreen(
     viewModel: RegisterViewModel,
     onRegisterSuccess: () -> Unit,
-    onBackToLoginClick: () -> Unit
+    onBackToLoginClick: () -> Unit,
+    /** "Log in instead", when the email already has an account: gets that email. */
+    onLogInInstead: (email: String) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
-    val shop = LocalShopColors.current
     val focusManager = LocalFocusManager.current
     var showDatePicker by remember { mutableStateOf(false) }
-    var passwordVisible by rememberSaveable { mutableStateOf(false) }
+    val onFix: (AuthFix) -> Unit = { fix ->
+        when (fix) {
+            AuthFix.LOG_IN -> onLogInInstead(uiState.email)
+            AuthFix.RESET_PASSWORD, AuthFix.CREATE_ACCOUNT -> Unit
+        }
+    }
 
     LaunchedEffect(uiState.isRegistered) {
         if (uiState.isRegistered && uiState.profileSyncWarning == null) onRegisterSuccess()
     }
+    // Step 2 has no text fields, so put the keyboard away when it opens.
+    LaunchedEffect(uiState.step) {
+        if (uiState.step == RegisterStep.ABOUT) focusManager.clearFocus()
+    }
+    // On step 2, Back returns to step 1 rather than leaving sign-up.
+    BackHandler(enabled = uiState.step == RegisterStep.ABOUT) { viewModel.back() }
 
     if (uiState.isRegistered) {
         uiState.profileSyncWarning?.let { warning ->
@@ -98,7 +116,7 @@ fun RegisterScreen(
         AuthHeader(
             title = "Create account",
             subtitle = "It keeps your scans, picks and saved looks",
-            onBack = onBackToLoginClick
+            onBack = { if (!viewModel.back()) onBackToLoginClick() }
         )
         Column(
             modifier = Modifier
@@ -106,192 +124,275 @@ fun RegisterScreen(
                 .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(top = 24.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(top = 20.dp, bottom = 16.dp)
         ) {
-            SectionHead("Sign-in details")
-            OutlinedTextField(
-                value = uiState.email,
-                onValueChange = viewModel::onEmailChange,
-                label = { Text("Email") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.fillMaxWidth()
-            )
-            val passwordTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation()
-            OutlinedTextField(
-                value = uiState.password,
-                onValueChange = viewModel::onPasswordChange,
-                label = { Text("Password") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
-                visualTransformation = passwordTransformation,
-                trailingIcon = {
-                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                        Icon(
-                            imageVector = if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                            contentDescription = if (passwordVisible) "Hide passwords" else "Show passwords"
-                        )
-                    }
+            RegisterStepBar(uiState.step, modifier = Modifier.fillMaxWidth())
+            AnimatedContent(
+                targetState = uiState.step,
+                transitionSpec = {
+                    val forward = targetState.ordinal > initialState.ordinal
+                    val enter = slideInHorizontally(tween(260)) { width -> if (forward) width / 5 else -width / 5 } +
+                        fadeIn(tween(260, delayMillis = 60))
+                    val exit = slideOutHorizontally(tween(200)) { width -> if (forward) -width / 5 else width / 5 } +
+                        fadeOut(tween(120))
+                    enter togetherWith exit
                 },
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.fillMaxWidth()
-            )
-            // The rules as stamps that fill in while typing, like the stage stamps on a consultation.
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                passwordRules(uiState.password).forEach { rule -> StageStamp(rule.label, reached = rule.met) }
-            }
-            val mismatch = uiState.confirmPassword.isNotEmpty() && uiState.confirmPassword != uiState.password
-            OutlinedTextField(
-                value = uiState.confirmPassword,
-                onValueChange = viewModel::onConfirmPasswordChange,
-                label = { Text("Confirm password") },
-                singleLine = true,
-                isError = mismatch,
-                supportingText = if (mismatch) ({ Text("Doesn't match the password above yet") }) else null,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
-                visualTransformation = passwordTransformation,
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            SectionHead("About you", modifier = Modifier.padding(top = 16.dp))
-            val birthdayText = uiState.birthdayEpochDay?.let {
-                LocalDate.ofEpochDay(it).format(DateTimeFormatter.ofPattern("MMMM d, yyyy"))
-            } ?: ""
-            Box {
-                OutlinedTextField(
-                    value = birthdayText,
-                    onValueChange = {},
-                    readOnly = true,
-                    label = { Text("Birthday") },
-                    trailingIcon = { Icon(Icons.Filled.CalendarMonth, contentDescription = null) },
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                // The whole field opens the calendar, not just its icon.
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .clickable(onClickLabel = "Pick your birthday", role = Role.Button) { showDatePicker = true }
-                )
-            }
-            Text(
-                "Gender",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(top = 4.dp)
-            )
-            Text(
-                "Home opens on the styles for it. You can change that filter any time.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Gender.entries.forEach { gender ->
-                    FilterChip(
-                        selected = uiState.gender == gender,
-                        onClick = { viewModel.onGenderSelected(gender) },
-                        label = { Text(gender.displayName) },
-                        shape = MaterialTheme.shapes.small,
-                        // The same shell-filled chips as Home's catalog filters; oxblood stays on Create account.
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            selectedContainerColor = shop.shell,
-                            selectedLabelColor = shop.onShell
-                        ),
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = uiState.gender == gender,
-                            borderColor = MaterialTheme.colorScheme.outline,
-                            selectedBorderColor = shop.shell,
-                            borderWidth = 1.5.dp,
-                            selectedBorderWidth = 1.5.dp
-                        )
+                label = "register step",
+                modifier = Modifier.padding(top = 20.dp)
+            ) { step ->
+                when (step) {
+                    RegisterStep.ACCOUNT -> AccountStep(
+                        state = uiState,
+                        onEmailChange = viewModel::onEmailChange,
+                        onPasswordChange = viewModel::onPasswordChange,
+                        onConfirmPasswordChange = viewModel::onConfirmPasswordChange,
+                        onNext = viewModel::next,
+                        onFix = onFix,
+                        onBackToLoginClick = onBackToLoginClick
+                    )
+                    RegisterStep.ABOUT -> AboutStep(
+                        state = uiState,
+                        onPickBirthday = { showDatePicker = true },
+                        onGenderSelected = viewModel::onGenderSelected,
+                        onRegister = viewModel::register,
+                        onFix = onFix
                     )
                 }
-            }
-
-            uiState.errorMessage?.let { error ->
-                Text(
-                    error,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-                )
-            }
-
-            Button(
-                onClick = viewModel::register,
-                enabled = !uiState.isLoading,
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(52.dp)
-            ) {
-                if (uiState.isLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                } else {
-                    Text("Create account")
-                }
-            }
-            TextButton(
-                onClick = onBackToLoginClick,
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Already have an account? Log in")
             }
         }
     }
 
     if (showDatePicker) {
-        val todayMillis = remember {
-            LocalDate.now().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-        }
-        val datePickerState = rememberDatePickerState(
-            selectableDates = remember {
-                object : SelectableDates {
-                    override fun isSelectableDate(utcTimeMillis: Long): Boolean =
-                        utcTimeMillis <= todayMillis
-
-                    override fun isSelectableYear(year: Int): Boolean =
-                        year <= LocalDate.now().year
-                }
-            }
+        BirthdayPicker(
+            onPicked = viewModel::onBirthdaySelected,
+            onDismiss = { showDatePicker = false }
         )
-        DatePickerDialog(
-            onDismissRequest = { showDatePicker = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    datePickerState.selectedDateMillis?.let { millis ->
-                        val epochDay = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate().toEpochDay()
-                        viewModel.onBirthdaySelected(epochDay)
-                    }
-                    showDatePicker = false
-                }) { Text("OK") }
+    }
+}
+
+/** Step 1: email and password, with the strength bar and the rules as stamps. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AccountStep(
+    state: RegisterUiState,
+    onEmailChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit,
+    onConfirmPasswordChange: (String) -> Unit,
+    onNext: () -> Unit,
+    onFix: (AuthFix) -> Unit,
+    onBackToLoginClick: () -> Unit
+) {
+    val problem = state.problem
+    var passwordVisible by rememberSaveable { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column {
+            OutlinedTextField(
+                value = state.email,
+                onValueChange = onEmailChange,
+                label = { Text("Email") },
+                singleLine = true,
+                leadingIcon = { Icon(Icons.Outlined.Email, contentDescription = null) },
+                isError = problem.about(AuthField.EMAIL) != null,
+                supportingText = problem.about(AuthField.EMAIL)?.let { p -> { FieldError(p.message) } },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth()
+            )
+            problem.about(AuthField.EMAIL)?.let { FixLinks(it.fixes, onFix) }
+        }
+        val passwordTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation()
+        OutlinedTextField(
+            value = state.password,
+            onValueChange = onPasswordChange,
+            label = { Text("Password") },
+            singleLine = true,
+            leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
+            isError = problem.about(AuthField.PASSWORD) != null,
+            supportingText = problem.about(AuthField.PASSWORD)?.let { p -> { FieldError(p.message) } },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
+            visualTransformation = passwordTransformation,
+            trailingIcon = {
+                IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                    Icon(
+                        imageVector = if (passwordVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                        contentDescription = if (passwordVisible) "Hide passwords" else "Show passwords"
+                    )
+                }
             },
-            dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) { Text("Cancel") }
-            }
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.fillMaxWidth()
+        )
+        PasswordStrengthBar(state.password, modifier = Modifier.fillMaxWidth())
+        // The rules as stamps that fill in while typing, like the stage stamps on a consultation.
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            DatePicker(state = datePickerState)
+            passwordRules(state.password).forEach { rule -> StageStamp(rule.label, reached = rule.met) }
+        }
+        val mismatch = state.confirmPassword.isNotEmpty() && state.confirmPassword != state.password
+        val confirmProblem = problem.about(AuthField.CONFIRM_PASSWORD)
+        OutlinedTextField(
+            value = state.confirmPassword,
+            onValueChange = onConfirmPasswordChange,
+            label = { Text("Confirm password") },
+            singleLine = true,
+            leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
+            isError = mismatch || confirmProblem != null,
+            supportingText = when {
+                confirmProblem != null -> ({ FieldError(confirmProblem.message) })
+                mismatch -> ({ Text("Doesn't match the password above yet") })
+                else -> null
+            },
+            // The keyboard's Next key goes on to step 2, like the button.
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
+            keyboardActions = KeyboardActions(onNext = { onNext() }),
+            visualTransformation = passwordTransformation,
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.fillMaxWidth()
+        )
+        if (problem != null && problem.field == null) {
+            FormError(problem.message)
+            FixLinks(problem.fixes, onFix)
+        }
+        Button(
+            onClick = onNext,
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(52.dp)
+        ) {
+            Text("Next")
+        }
+        TextButton(
+            onClick = onBackToLoginClick,
+            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Already have an account? Log in")
         }
     }
 }
 
-/** A group of fields, in the same signage as the catalog's section heads. */
+/** Step 2: birthday and gender, then the account is made. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SectionHead(title: String, modifier: Modifier = Modifier) {
-    Text(
-        text = title.uppercase(),
-        style = MaterialTheme.typography.titleLarge,
-        modifier = modifier.semantics { heading() }
+private fun AboutStep(
+    state: RegisterUiState,
+    onPickBirthday: () -> Unit,
+    onGenderSelected: (Gender) -> Unit,
+    onRegister: () -> Unit,
+    onFix: (AuthFix) -> Unit
+) {
+    val shop = LocalShopColors.current
+    val problem = state.problem
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        val birthdayText = state.birthdayEpochDay?.let {
+            LocalDate.ofEpochDay(it).format(DateTimeFormatter.ofPattern("MMMM d, yyyy"))
+        } ?: ""
+        val birthdayProblem = problem.about(AuthField.BIRTHDAY)
+        Box {
+            OutlinedTextField(
+                value = birthdayText,
+                onValueChange = {},
+                readOnly = true,
+                label = { Text("Birthday") },
+                leadingIcon = { Icon(Icons.Outlined.Cake, contentDescription = null) },
+                trailingIcon = { Icon(Icons.Filled.CalendarMonth, contentDescription = null) },
+                isError = birthdayProblem != null,
+                supportingText = birthdayProblem?.let { p -> { FieldError(p.message) } },
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth()
+            )
+            // The whole field opens the calendar, not just its icon.
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clickable(onClickLabel = "Pick your birthday", role = Role.Button, onClick = onPickBirthday)
+            )
+        }
+        Text("Gender", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
+        Text(
+            "Home opens on the styles for it. You can change that filter any time.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        val genderProblem = problem.about(AuthField.GENDER)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Gender.entries.forEach { gender ->
+                FilterChip(
+                    selected = state.gender == gender,
+                    onClick = { onGenderSelected(gender) },
+                    label = { Text(gender.displayName) },
+                    shape = MaterialTheme.shapes.small,
+                    // The same navy-filled chips as Home's catalog filters; gold stays on Create account.
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        selectedContainerColor = shop.selectedFill,
+                        selectedLabelColor = shop.onSelectedFill
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = state.gender == gender,
+                        borderColor = if (genderProblem != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline,
+                        selectedBorderColor = shop.selectedFill,
+                        borderWidth = 1.5.dp,
+                        selectedBorderWidth = 1.5.dp
+                    )
+                )
+            }
+        }
+        genderProblem?.let { FormError(it.message) }
+        if (problem != null && problem.field == null) {
+            FormError(problem.message)
+            FixLinks(problem.fixes, onFix)
+        }
+        Button(
+            onClick = onRegister,
+            enabled = !state.isLoading,
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).height(52.dp)
+        ) {
+            if (state.isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            } else {
+                Text("Create account")
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BirthdayPicker(onPicked: (epochDay: Long) -> Unit, onDismiss: () -> Unit) {
+    val todayMillis = remember {
+        LocalDate.now().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    }
+    val datePickerState = rememberDatePickerState(
+        selectableDates = remember {
+            object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis <= todayMillis
+
+                override fun isSelectableYear(year: Int): Boolean = year <= LocalDate.now().year
+            }
+        }
     )
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(onClick = {
+                datePickerState.selectedDateMillis?.let { millis ->
+                    onPicked(Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate().toEpochDay())
+                }
+                onDismiss()
+            }) { Text("OK") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    ) {
+        DatePicker(state = datePickerState)
+    }
 }
