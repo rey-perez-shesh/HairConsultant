@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * The light/dark choice from Profile's theme toggle, kept on the device. `null` until the user
- * first taps the toggle, meaning "follow the system setting".
+ * first taps the toggle, meaning the app's default: the dark "night shop" look.
  */
 class ThemePreference(context: Context) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
