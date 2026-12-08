@@ -133,6 +133,12 @@ class HairLengthScaleTest {
         assertNull(HairLengthScale.tooLongFor(lob, MeasuredHairLength(16.5f, 19f, 17.5f, "overall")))
     }
 
+    @Test
+    fun barberCardGivesTheCutsInchesAndNote() {
+        assertEquals("12–16 in · collarbone length", HairLengthScale.forBarber(haircut("Long Bob", HairTexture.STRAIGHT)))
+        assertEquals("2–4 in on top · short sides", HairLengthScale.forBarber(haircut("Side-Swept Fringe Crop", HairTexture.STRAIGHT)))
+    }
+
     private fun haircut(name: String, texture: HairTexture) = Haircut(
         id = name, name = name, imageUrl = "", length = HairLength.SHORT, texture = texture,
         recommendedFaceShapes = listOf(FaceShape.OVAL)

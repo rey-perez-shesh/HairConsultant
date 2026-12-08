@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Only the camera shots folder is shareable; scan photos and everything else stay private. -->
+<!-- Only the camera shots and barber cards folders are shareable; scan photos and everything else stay private. -->
 <paths>
     <cache-path name="camera_photos" path="camera/" />
+    <cache-path name="barber_cards" path="cards/" />
 </paths>
