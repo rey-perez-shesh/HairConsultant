@@ -14,6 +14,8 @@ import com.hairconsultant.app.data.analysis.HairChangeDetector
 import com.hairconsultant.app.data.analysis.StillImageFaceLandmarker
 import com.hairconsultant.app.data.analysis.StillImageHairSegmenter
 import com.hairconsultant.app.data.local.AppDatabase
+import com.hairconsultant.app.data.local.IntroPreference
+import com.hairconsultant.app.data.local.LastEmailPreference
 import com.hairconsultant.app.data.local.ScanPhotoStore
 import com.hairconsultant.app.data.local.ThemePreference
 import com.hairconsultant.app.data.remote.firebase.AuthRepository
@@ -89,6 +91,8 @@ class AppContainer(private val appContext: Context) {
     val realtimeDatabase: FirebaseDatabase by lazy { FirebaseDatabase.getInstance() }
 
     val themePreference: ThemePreference by lazy { ThemePreference(appContext) }
+    val introPreference: IntroPreference by lazy { IntroPreference(appContext) }
+    val lastEmailPreference: LastEmailPreference by lazy { LastEmailPreference(appContext) }
 
     // --- Gemini (image-upload AR try-on generation + the AI consultant chatbot's reasoning) ---
     val geminiImageRepository: GeminiImageRepository by lazy {

@@ -163,6 +163,17 @@ object HairLengthScale {
     }
 
     /**
+     * The cut's length the way a barber reads it, for the barber card: "12–16 in · collarbone
+     * length", "2–4 in on top · short sides". From the same researched [HaircutLengths] as
+     * [cutInstructions].
+     */
+    fun forBarber(haircut: Haircut): String {
+        val need = HaircutLengths.forHaircut(haircut)
+        val where = if (need.section == TOP) " on top" else ""
+        return "${span(need)}$where" + need.note.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+    }
+
+    /**
      * Why a preview's hair, [measured] on the generated picture, is too long for [haircut], or null
      * when it fits or can't be told. Short-sided cuts must not hang below the ears at all; other
      * cuts get [LENGTH_TOLERANCE_IN] past their longest before the measurement counts against them.

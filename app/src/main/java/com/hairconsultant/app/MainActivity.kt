@@ -4,7 +4,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -30,7 +29,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun HairConsultantAppRoot(container: com.hairconsultant.app.di.AppContainer) {
     val darkModeChoice by container.themePreference.darkMode.collectAsState()
-    HairConsultantTheme(darkTheme = darkModeChoice ?: isSystemInDarkTheme()) {
+    HairConsultantTheme(darkTheme = darkModeChoice ?: true) {
         Surface(modifier = Modifier.fillMaxSize()) {
             HairConsultantNavHost(container = container)
         }

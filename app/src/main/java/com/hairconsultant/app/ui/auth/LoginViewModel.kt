@@ -3,6 +3,7 @@ package com.hairconsultant.app.ui.auth
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.hairconsultant.app.data.local.EmailMemory
 import com.hairconsultant.app.data.remote.firebase.AuthRepository
 import com.hairconsultant.app.data.repository.UserRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,7 +17,10 @@ data class LoginUiState(
     val password: String = "",
     val isPasswordVisible: Boolean = false,
     val isLoading: Boolean = false,
-    val errorMessage: String? = null,
+    /** What stopped the login: shown under the field it's about, with its fixes. */
+    val problem: AuthProblem? = null,
+    /** The email was filled in from the last sign-in on this phone. */
+    val isReturning: Boolean = false,
     val isLoggedIn: Boolean = false,
     /** The forgot-password pop-up, or null while it's closed. */
     val reset: ResetPasswordState? = null
@@ -32,15 +36,24 @@ data class ResetPasswordState(
 
 class LoginViewModel(
     private val authRepository: AuthRepository,
-    private val userRepository: UserRepository
+    private val userRepository: UserRepository,
+    private val emailMemory: EmailMemory
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(LoginUiState())
+    private val _uiState = MutableStateFlow(
+        emailMemory.email.orEmpty().let { email -> LoginUiState(email = email, isReturning = email.isNotBlank()) }
+    )
     val uiState: StateFlow<LoginUiState> = _uiState
 
-    fun onEmailChange(value: String) = _uiState.update { it.copy(email = value, errorMessage = null) }
-    fun onPasswordChange(value: String) = _uiState.update { it.copy(password = value, errorMessage = null) }
+    fun onEmailChange(value: String) = _uiState.update { it.copy(email = value, problem = null) }
+    fun onPasswordChange(value: String) = _uiState.update { it.copy(password = value, problem = null) }
     fun togglePasswordVisibility() = _uiState.update { it.copy(isPasswordVisible = !it.isPasswordVisible) }
+
+    /** "Not you?": empties the remembered email so someone else can log in. */
+    fun clearEmail() = _uiState.update { it.copy(email = "", password = "", problem = null, isReturning = false) }
+
+    /** Fills in [email], e.g. when sign-up found it already has an account. */
+    fun useEmail(email: String) = _uiState.update { it.copy(email = email.trim(), password = "", problem = null) }
 
     fun openPasswordReset() = _uiState.update { it.copy(reset = ResetPasswordState(email = it.email.trim())) }
     fun onResetEmailChange(value: String) = updateReset { it.copy(email = value, error = null) }
@@ -74,19 +87,25 @@ class LoginViewModel(
 
     fun login() {
         val state = _uiState.value
-        if (state.email.isBlank() || state.password.isBlank()) {
-            _uiState.update { it.copy(errorMessage = "Please enter both email and password.") }
+        if (state.isLoading) return
+        val fieldProblem = loginFieldProblem(state.email, state.password)
+        if (fieldProblem != null) {
+            _uiState.update { it.copy(problem = fieldProblem) }
             return
         }
+        val email = state.email.trim()
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            val result = authRepository.login(state.email.trim(), state.password)
-            result.getOrNull()?.let { user -> syncProfile(user.uid) }
+            _uiState.update { it.copy(isLoading = true, problem = null) }
+            val result = authRepository.login(email, state.password)
+            result.getOrNull()?.let { user ->
+                emailMemory.remember(email)
+                syncProfile(user.uid)
+            }
             _uiState.update {
                 it.copy(
                     isLoading = false,
                     isLoggedIn = result.isSuccess,
-                    errorMessage = result.exceptionOrNull()?.message
+                    problem = result.exceptionOrNull()?.let(::loginProblem)
                 )
             }
         }

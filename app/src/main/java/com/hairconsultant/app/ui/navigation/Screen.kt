@@ -7,10 +7,14 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.hairconsultant.app.ui.theme.ShopIcons
 
 sealed class Screen(val route: String) {
     data object Login : Screen("login")
     data object Register : Screen("register")
+
+    /** The three-page intro, shown once after the first sign-in on this phone. */
+    data object Intro : Screen("intro")
 
     data object Home : Screen("home")
     data object FaceScan : Screen("face_scan")
@@ -35,10 +39,10 @@ sealed class Screen(val route: String) {
 data class BottomNavItem(val screen: Screen, val label: String, val icon: ImageVector)
 
 val bottomNavItems = listOf(
-    BottomNavItem(Screen.Home, "Home", Icons.Filled.Home),
-    BottomNavItem(Screen.FaceScan, "Face Scan", Icons.Filled.CameraAlt),
-    BottomNavItem(Screen.ImageUpload, "Upload", Icons.Filled.UploadFile),
-    BottomNavItem(Screen.Profile, "Profile", Icons.Filled.AccountCircle)
+    BottomNavItem(Screen.Home, "Home", ShopIcons.Scissors),
+    BottomNavItem(Screen.FaceScan, "Face Scan", ShopIcons.ScanFace),
+    BottomNavItem(Screen.ImageUpload, "Upload", ShopIcons.UploadPhoto),
+    BottomNavItem(Screen.Profile, "Profile", ShopIcons.Person)
 )
 
 /** The floating AI chatbot button follows the user everywhere except Profile/Settings. */

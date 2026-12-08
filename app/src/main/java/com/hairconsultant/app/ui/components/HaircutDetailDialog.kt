@@ -35,11 +35,11 @@ fun HaircutDetailDialog(haircut: Haircut, onDismiss: () -> Unit, onTryOn: () -> 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
+                .clip(MaterialTheme.shapes.large)
         ) {
-            Surface(shape = RoundedCornerShape(20.dp)) {
+            Surface(shape = MaterialTheme.shapes.large) {
                 Column(modifier = Modifier.padding(bottom = 12.dp)) {
-                    AsyncImage(
+                    WellImage(
                         model = haircut.imageUrl,
                         contentDescription = haircut.name,
                         modifier = Modifier.fillMaxWidth().height(260.dp),

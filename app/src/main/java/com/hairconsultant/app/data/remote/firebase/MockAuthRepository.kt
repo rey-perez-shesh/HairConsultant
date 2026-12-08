@@ -20,14 +20,14 @@ class MockAuthRepository : AuthRepository {
             _currentUser.value = user
             Result.success(user)
         } else {
-            Result.failure(IllegalArgumentException("Incorrect email or password."))
+            Result.failure(AuthException(AuthFailure.WRONG_CREDENTIALS, "Wrong email or password."))
         }
     }
 
     override suspend fun register(email: String, password: String): Result<AuthUser> {
         delay(400)
         if (registeredUsers.containsKey(email)) {
-            return Result.failure(IllegalStateException("An account already exists for this email."))
+            return Result.failure(AuthException(AuthFailure.EMAIL_IN_USE, "An account already uses this email."))
         }
         registeredUsers[email] = password
         val user = AuthUser(uid = UUID.randomUUID().toString(), email = email)

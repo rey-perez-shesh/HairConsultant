@@ -684,17 +684,26 @@ class ImageUploadViewModel(
             // "Short Feathered Shag"), and the model then follows the words over the image. The
             // researched length is given in landmarks instead: with only a cutout to go on, which
             // has no head to measure against, the model kept the person's own length.
+            // The cutout is a guide to the cut, not a picture to paste: told to copy it "exactly as
+            // shown", the model stuck it onto the head like a sticker (hard outline, no hairline,
+            // different light). So the cut is to be followed but fitted, and the result photographic.
             append("The first attached image is a cutout of the \"${haircut.name}\" hairstyle on a plain white ")
-            append("background. The second attached image is a photo of the person to restyle. Edit the second ")
-            append("image: replace the person's current hair completely with the hairstyle in the first image. ")
-            append("Copy the first image's layering, parting, fringe, texture and overall silhouette exactly as ")
-            append("shown, even where that differs from the style's name. ")
+            append("background: a reference for the cut, not an image to paste. The second attached image is a ")
+            append("photo of the person to restyle. Edit the second image so the person has this haircut, as if a ")
+            append("barber had cut their own hair into it: replace their current hair completely, following the ")
+            append("reference's layering, parting, fringe, texture and overall silhouette, even where that differs ")
+            append("from the style's name, scaled and shaped to fit this person's head, face and hairline. ")
             append(HairLengthScale.cutInstructions(haircut))
             append(" Wherever this cut is shorter than the person's current hair, cut the extra hair away ")
             append("completely and show the ears, neck, collar and background that were behind it; don't keep any ")
             append("of the current length. The result must look clearly different from the person's current ")
-            append("haircut. Use the person's own hair color, and keep their face, skin tone, expression, clothing ")
-            append("and the photo's framing unchanged; only the hair, and whatever it uncovers, may change.")
+            append("haircut. Make it a real photograph, not a composite: the hair grows from the person's own scalp ")
+            append("and hairline, falls over the forehead, ears and shoulders the way real hair does, and is lit by ")
+            append("the same light as their face, with matching shadows, sharpness and grain. The outer edge of the ")
+            append("hair has fine, soft strands that blend into the background, with no cut-out outline, halo, white ")
+            append("fringe or pasted-on look. Use the person's own hair color (the reference's color only shows the ")
+            append("cut), and keep their face, skin tone, expression, clothing and the photo's framing unchanged; ")
+            append("only the hair, and whatever it uncovers, may change.")
             if (haircut.description.isNotBlank()) {
                 append(" Style detail: ${haircut.description}")
             }

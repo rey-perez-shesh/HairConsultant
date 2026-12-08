@@ -50,17 +50,17 @@ fun <T> FilterDropdown(
             shape = MaterialTheme.shapes.small,
             colors = FilterChipDefaults.filterChipColors(
                 containerColor = MaterialTheme.colorScheme.surface,
-                // Oxblood (primary) is kept for each screen's one main action, not chip chrome.
+                // Gold (primary) is kept for each screen's one main action, not chip chrome.
                 iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                selectedContainerColor = shop.shell,
-                selectedLabelColor = shop.onShell,
-                selectedTrailingIconColor = shop.onShell
+                selectedContainerColor = shop.selectedFill,
+                selectedLabelColor = shop.onSelectedFill,
+                selectedTrailingIconColor = shop.onSelectedFill
             ),
             border = FilterChipDefaults.filterChipBorder(
                 enabled = true,
                 selected = selected != null,
                 borderColor = MaterialTheme.colorScheme.outline,
-                selectedBorderColor = shop.shell,
+                selectedBorderColor = shop.selectedFill,
                 borderWidth = 1.5.dp,
                 selectedBorderWidth = 1.5.dp
             )

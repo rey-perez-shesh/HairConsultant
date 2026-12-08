@@ -8,12 +8,16 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Palette
@@ -37,7 +42,6 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -66,6 +70,10 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.LaunchedEffect
+import com.hairconsultant.app.ui.components.RaisedScanOverhang
+import com.hairconsultant.app.ui.components.buzzConfirm
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -78,6 +86,7 @@ import com.google.accompanist.permissions.isGranted
 import com.google.accompanist.permissions.rememberPermissionState
 import com.hairconsultant.app.ui.chatbot.ChatBotSheet
 import com.hairconsultant.app.ui.chatbot.rememberChatBotSheetState
+import com.hairconsultant.app.ui.components.BarberCardDialog
 import com.hairconsultant.app.ui.components.ChatIconButton
 import com.hairconsultant.app.ui.components.OverlayButton
 import com.hairconsultant.app.ui.components.OverlayIconButton
@@ -88,8 +97,12 @@ import com.hairconsultant.app.ui.theme.LocalShopColors
 import com.hairconsultant.app.ui.theme.OnShell
 import kotlinx.coroutines.launch
 import java.io.File
+import com.hairconsultant.app.ui.theme.shellGrain
+import com.hairconsultant.app.ui.theme.ShopIcons
+import com.hairconsultant.app.ui.components.BarberPoleStripe
+import com.hairconsultant.app.ui.components.POLE_HEIGHT
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalPermissionsApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalPermissionsApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun ImageUploadScreen(viewModel: ImageUploadViewModel, onOpenColorStudio: (Uri) -> Unit) {
     val uiState by viewModel.uiState.collectAsState()
@@ -100,6 +113,16 @@ fun ImageUploadScreen(viewModel: ImageUploadViewModel, onOpenColorStudio: (Uri) 
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val snackbars = remember { SnackbarHostState() }
+    var barberCardOpen by remember { mutableStateOf(false) }
+    val view = LocalView.current
+
+    // A light buzz when a preview the user waited for arrives. Only on the change from generating
+    // to done: coming back to the tab with a preview already there stays quiet.
+    var wasGenerating by remember { mutableStateOf(uiState.isGenerating) }
+    LaunchedEffect(uiState.isGenerating) {
+        if (wasGenerating && !uiState.isGenerating && uiState.generatedImageUri != null) view.buzzConfirm()
+        wasGenerating = uiState.isGenerating
+    }
 
     val pickImageLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -160,32 +183,35 @@ fun ImageUploadScreen(viewModel: ImageUploadViewModel, onOpenColorStudio: (Uri) 
                 ?.let { runCatching { Uri.parse(it.imageUrl) }.getOrNull() }
                 ?: uiState.sourceImageUri
             val displayUri = uiState.generatedImageUri ?: fallbackUri
-            AsyncImage(
-                model = displayUri,
-                contentDescription = "Uploaded photo",
-                modifier = Modifier.fillMaxSize().background(LocalShopColors.current.imageWell),
-                // Fit, not Crop: on a tall screen Crop zooms into the face and cuts the hair off,
-                // which is the one thing this screen is for.
-                contentScale = ContentScale.Fit
+            // A finished preview is shown against the photo it was made from; anything else alone.
+            val shown = ShownPicture(
+                uri = displayUri,
+                comparedWith = uiState.sourceImageUri.takeIf { uiState.generatedImageUri != null }
             )
-
-            if (uiState.isGenerating) {
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .background(CameraScrim, MaterialTheme.shapes.large)
-                        .padding(24.dp)
-                        .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    CircularProgressIndicator(color = OnShell)
-                    Text(
-                        text = uiState.selectedHaircut?.let { "Generating ${it.name}…" } ?: "Generating…",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = OnShell
+            // The new look fades in over the photo instead of cutting straight to it.
+            Crossfade(targetState = shown, animationSpec = tween(durationMillis = 500), label = "picture") { picture ->
+                val wellModifier = Modifier.fillMaxSize().background(LocalShopColors.current.imageWell)
+                if (picture.uri != null && picture.comparedWith != null) {
+                    BeforeAfterSlider(
+                        before = picture.comparedWith,
+                        after = picture.uri,
+                        styleName = uiState.selectedHaircut?.name,
+                        modifier = wellModifier
+                    )
+                } else {
+                    AsyncImage(
+                        model = picture.uri,
+                        contentDescription = "Uploaded photo",
+                        modifier = wellModifier,
+                        // Fit, not Crop: on a tall screen Crop zooms into the face and cuts the hair off,
+                        // which is the one thing this screen is for.
+                        contentScale = ContentScale.Fit
                     )
                 }
+            }
+
+            if (uiState.isGenerating) {
+                GeneratingOverlay(styleName = uiState.selectedHaircut?.name)
             }
 
             Row(
@@ -197,34 +223,42 @@ fun ImageUploadScreen(viewModel: ImageUploadViewModel, onOpenColorStudio: (Uri) 
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Box {
-                    var sourceMenuOpen by remember { mutableStateOf(false) }
-                    OverlayButton(text = "Change photo", onClick = { sourceMenuOpen = true })
-                    DropdownMenu(expanded = sourceMenuOpen, onDismissRequest = { sourceMenuOpen = false }) {
-                        scanPhotoUri?.let { uri ->
+                // The photo actions take whatever width is left, so with large system text the round
+                // buttons on the right keep their full size instead of being squeezed off the edge.
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(modifier = Modifier.weight(1f, fill = false)) {
+                        var sourceMenuOpen by remember { mutableStateOf(false) }
+                        OverlayButton(text = "Change photo", onClick = { sourceMenuOpen = true })
+                        DropdownMenu(expanded = sourceMenuOpen, onDismissRequest = { sourceMenuOpen = false }) {
+                            scanPhotoUri?.let { uri ->
+                                DropdownMenuItem(
+                                    text = { Text("Use my scan photo") },
+                                    leadingIcon = { ScanThumbnail(uri, Modifier.size(width = 24.dp, height = 32.dp)) },
+                                    onClick = { sourceMenuOpen = false; useScanPhoto() }
+                                )
+                            }
                             DropdownMenuItem(
-                                text = { Text("Use my scan photo") },
-                                leadingIcon = { ScanThumbnail(uri, Modifier.size(width = 24.dp, height = 32.dp)) },
-                                onClick = { sourceMenuOpen = false; useScanPhoto() }
+                                text = { Text("Choose photo") },
+                                leadingIcon = { Icon(Icons.Filled.PhotoLibrary, contentDescription = null) },
+                                onClick = { sourceMenuOpen = false; pickPhoto() }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Take a photo") },
+                                leadingIcon = { Icon(Icons.Filled.PhotoCamera, contentDescription = null) },
+                                onClick = { sourceMenuOpen = false; takePhoto() }
                             )
                         }
-                        DropdownMenuItem(
-                            text = { Text("Choose photo") },
-                            leadingIcon = { Icon(Icons.Filled.PhotoLibrary, contentDescription = null) },
-                            onClick = { sourceMenuOpen = false; pickPhoto() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Take a photo") },
-                            leadingIcon = { Icon(Icons.Filled.PhotoCamera, contentDescription = null) },
-                            onClick = { sourceMenuOpen = false; takePhoto() }
-                        )
+                    }
+                    val hasInitialAnalysis = uiState.stage != ImageUploadStage.IDLE && uiState.stage != ImageUploadStage.ANALYZING
+                    if (hasInitialAnalysis) {
+                        // Round, like the palette and chat beside it: a labelled Rescan didn't fit with large text.
+                        OverlayIconButton(icon = Icons.Filled.Refresh, contentDescription = "Rescan this photo", onClick = viewModel::rescan)
                     }
                 }
-                val hasInitialAnalysis = uiState.stage != ImageUploadStage.IDLE && uiState.stage != ImageUploadStage.ANALYZING
-                if (hasInitialAnalysis) {
-                    OverlayButton(text = "Rescan", icon = Icons.Filled.Refresh, onClick = viewModel::rescan)
-                }
-                Box(modifier = Modifier.weight(1f))
                 // The user's own picture only (their photo, or the generated cut on it), never the
                 // catalog's reference photo shown when a generation fails.
                 val colorUri = uiState.generatedImageUri ?: uiState.sourceImageUri
@@ -239,7 +273,11 @@ fun ImageUploadScreen(viewModel: ImageUploadViewModel, onOpenColorStudio: (Uri) 
             }
 
             Column(
-                modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(12.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    // Clear of the raised Scan button on the tab bar.
+                    .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 12.dp + RaisedScanOverhang),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 // Try again after a preview or a failed one; Save look only for a generated preview,
@@ -265,17 +303,25 @@ fun ImageUploadScreen(viewModel: ImageUploadViewModel, onOpenColorStudio: (Uri) 
                     )
                 }
                 if (uiState.lookId != null || failed) {
-                    Row(
-                        modifier = Modifier.align(Alignment.End),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    // Wraps onto a second line, right-aligned, when large system text leaves no room.
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OverlayButton(text = "Try again", icon = Icons.Filled.Refresh, onClick = viewModel::regeneratePreview)
                         if (uiState.lookId != null) {
                             OverlayButton(
                                 text = if (lookSaved) "Saved to Favorites" else "Save look",
                                 icon = if (lookSaved) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                onClick = viewModel::toggleSaveLook
+                                onClick = {
+                                    if (!lookSaved) view.buzzConfirm()
+                                    viewModel.toggleSaveLook()
+                                }
                             )
+                            if (uiState.selectedHaircut != null) {
+                                OverlayButton(text = "Barber card", icon = ShopIcons.Clipper, onClick = { barberCardOpen = true })
+                            }
                         }
                     }
                 }
@@ -291,7 +337,9 @@ fun ImageUploadScreen(viewModel: ImageUploadViewModel, onOpenColorStudio: (Uri) 
 
         SnackbarHost(
             hostState = snackbars,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp)
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(start = 12.dp, end = 12.dp, bottom = 12.dp + RaisedScanOverhang)
         )
     }
 
@@ -306,12 +354,26 @@ fun ImageUploadScreen(viewModel: ImageUploadViewModel, onOpenColorStudio: (Uri) 
             onQuickReplySelected = viewModel::onQuickReply
         )
     }
+
+    val cardHaircut = uiState.selectedHaircut
+    val cardImage = uiState.generatedImageUri
+    if (barberCardOpen && cardHaircut != null && cardImage != null) {
+        BarberCardDialog(
+            haircut = cardHaircut,
+            faceShape = uiState.scanResult?.faceShape,
+            image = cardImage,
+            onDismiss = { barberCardOpen = false }
+        )
+    }
 }
+
+/** What the photo area shows: [uri] alone, or a finished preview set against the photo it was made from. */
+private data class ShownPicture(val uri: Uri?, val comparedWith: Uri?)
 
 /**
  * Before a photo is picked: the shell header, an oval guide, what makes a good photo, then where
  * the photo comes from: the last Face Scan's frame (once there is one), the gallery as the one
- * oxblood action, or the camera.
+ * gold action, or the camera.
  */
 @Composable
 private fun UploadEmptyState(
@@ -327,6 +389,7 @@ private fun UploadEmptyState(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(shop.shell)
+                .shellGrain(shop.shell)
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 18.dp),
             verticalAlignment = Alignment.Top
@@ -346,8 +409,10 @@ private fun UploadEmptyState(
             }
             ChatIconButton(onClick = onOpenChat)
         }
+        BarberPoleStripe(modifier = Modifier.fillMaxWidth().height(POLE_HEIGHT))
         Column(
-            modifier = Modifier.padding(16.dp),
+            // The bottom also clears the raised Scan button on the tab bar.
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + RaisedScanOverhang),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             OvalGuideCard()
@@ -372,7 +437,7 @@ private fun UploadEmptyState(
                     onClick = onTakePhoto,
                     modifier = Modifier.fillMaxWidth().height(52.dp),
                     shape = MaterialTheme.shapes.medium,
-                    // Ink, not oxblood: oxblood belongs to the one primary action above.
+                    // Ink, not gold: gold belongs to the one primary action above.
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 ) {
@@ -387,12 +452,13 @@ private fun UploadEmptyState(
 /** The last Face Scan's frame as a one-tap source, shown with the picture itself so it's clear which photo it is. */
 @Composable
 private fun ScanPhotoTile(uri: Uri, onClick: () -> Unit) {
+    // The app's card look (see ShopCard): a soft shadow, no grey outline.
     Surface(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        shadowElevation = 1.dp
     ) {
         Row(
             modifier = Modifier.padding(10.dp),

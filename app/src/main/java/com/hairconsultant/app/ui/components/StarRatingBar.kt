@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.hairconsultant.app.ui.theme.LocalShopColors
 
 /** Modern 1-5 satisfaction rating rendered as five tappable stars. */
 @Composable
@@ -27,7 +28,7 @@ fun StarRatingBar(
         for (star in 1..maxStars) {
             val filled = star <= rating
             val color by animateColorAsState(
-                if (filled) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline,
+                if (filled) LocalShopColors.current.accent else MaterialTheme.colorScheme.outline,
                 label = "starColor"
             )
             Icon(

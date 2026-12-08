@@ -26,7 +26,11 @@ import coil.compose.AsyncImage
 import com.hairconsultant.app.domain.model.Haircut
 import com.hairconsultant.app.ui.theme.CameraScrim
 import com.hairconsultant.app.ui.theme.OnShell
+import com.hairconsultant.app.ui.theme.OnShellMuted
+import com.hairconsultant.app.ui.theme.ShellLineDark
 import com.hairconsultant.app.ui.theme.LocalShopColors
+import com.hairconsultant.app.ui.theme.mirrorWell
+import androidx.compose.ui.graphics.Color
 
 /**
  * Quick haircut switcher shown above the bottom nav while trying styles on, so the user doesn't
@@ -55,7 +59,7 @@ fun TryOnStrip(
             Text(
                 text = (selectedHaircut?.name?.let { "$it on you" } ?: "Your matches").uppercase(),
                 style = MaterialTheme.typography.titleLarge,
-                color = shop.onShell,
+                color = OnShell,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
@@ -63,7 +67,7 @@ fun TryOnStrip(
             Text(
                 text = "Pick 1 of ${suggestions.size}",
                 style = MaterialTheme.typography.bodySmall,
-                color = shop.onShellMuted,
+                color = OnShellMuted,
                 modifier = Modifier.padding(start = 8.dp, bottom = 3.dp)
             )
         }
@@ -78,12 +82,13 @@ fun TryOnStrip(
                     onClick = { onSelect(haircut) },
                     modifier = Modifier.size(64.dp).semantics { this.selected = selected },
                     shape = MaterialTheme.shapes.medium,
-                    color = shop.imageWell,
-                    border = if (selected) BorderStroke(3.dp, OnShell) else BorderStroke(1.5.dp, shop.shellLine)
+                    color = Color.Transparent,
+                    border = if (selected) BorderStroke(3.dp, OnShell) else BorderStroke(1.5.dp, ShellLineDark)
                 ) {
                     AsyncImage(
                         model = haircut.imageUrl,
                         contentDescription = haircut.name,
+                        modifier = Modifier.mirrorWell(shop.imageWell),
                         contentScale = ContentScale.Crop
                     )
                 }
