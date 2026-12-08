@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hairconsultant.app.domain.model.FaceShape
 import com.hairconsultant.app.ui.theme.LocalShopColors
+import com.hairconsultant.app.ui.theme.BodyFamily
 
 /**
  * One small tile per face shape (O R S H D), filled where [suits] includes it, so which faces a
@@ -38,7 +39,8 @@ fun FaceFitTiles(
     val shop = LocalShopColors.current
     val emptyLine = if (onShell) shop.shellLine else MaterialTheme.colorScheme.outline
     val emptyText = if (onShell) shop.onShellMuted else MaterialTheme.colorScheme.onSurfaceVariant
-    val ring = if (onShell) shop.onShell else MaterialTheme.colorScheme.primary
+    // The user's own shape is ringed in gold, the colour of what's theirs.
+    val ring = if (onShell) shop.onShell else shop.accent
     // Filled tiles are the strongest ink on their background; their letter takes that background's colour.
     val fill = if (onShell) shop.onShell else shop.fit
     val onFill = if (onShell) shop.shell else MaterialTheme.colorScheme.surface
@@ -66,7 +68,7 @@ fun FaceFitTiles(
                 ) {
                     Text(
                         text = shape.displayName.take(1),
-                        style = TextStyle(fontSize = letter, lineHeight = letter, fontWeight = FontWeight.Bold),
+                        style = TextStyle(fontFamily = BodyFamily, fontSize = letter, lineHeight = letter, fontWeight = FontWeight.Bold),
                         color = if (filled) onFill else emptyText
                     )
                 }
