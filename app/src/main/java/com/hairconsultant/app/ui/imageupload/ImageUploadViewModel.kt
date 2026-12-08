@@ -547,7 +547,11 @@ class ImageUploadViewModel(
         "${haircut.id}|${_uiState.value.desiredTreatment ?: haircut.treatment}"
 
     fun onHaircutSelected(haircut: Haircut) {
-        val sourceUri = _uiState.value.sourceImageUri ?: return
+        val sourceUri = _uiState.value.sourceImageUri ?: run {
+            // From the chat's "Try it on me" before there's a photo to put the cut on.
+            chatBot.pushBotMessage("Choose or take a photo first, then I can put the ${haircut.name} on you.")
+            return
+        }
         val key = previewKey(haircut)
         previews[key]?.let { cached ->
             _uiState.update {

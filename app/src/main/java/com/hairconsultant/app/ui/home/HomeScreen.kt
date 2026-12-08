@@ -63,13 +63,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.hairconsultant.app.ui.chatbot.BarberChat
 import com.hairconsultant.app.domain.model.FaceShape
 import com.hairconsultant.app.domain.model.Gender
 import com.hairconsultant.app.domain.model.HairLength
 import com.hairconsultant.app.domain.model.HairTexture
 import com.hairconsultant.app.domain.model.Haircut
-import com.hairconsultant.app.ui.chatbot.ChatBotSheet
-import com.hairconsultant.app.ui.chatbot.rememberChatBotSheetState
 import com.hairconsultant.app.ui.components.ChatFab
 import com.hairconsultant.app.ui.components.ClusterRow
 import com.hairconsultant.app.ui.components.CutTransition
@@ -108,7 +107,6 @@ fun HomeScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val chatState by viewModel.chatState.collectAsState()
-    val sheetState = rememberChatBotSheetState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val listState = rememberLazyListState()
@@ -124,7 +122,8 @@ fun HomeScreen(
         }
     }
 
-    SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+    // While the chat covers Home, Home is out of reach for TalkBack too.
+    SharedTransitionLayout(modifier = Modifier.fillMaxSize().then(if (chatState.isOpen) Modifier.clearAndSetSemantics { } else Modifier)) {
         val cutTransition = remember(openCut?.key) {
             CutTransition(scope = this, openKey = openCut?.key, onCardOpened = { openedFrom = it })
         }
@@ -192,19 +191,21 @@ fun HomeScreen(
         }
     }
 
-    if (chatState.isOpen) {
-        ChatBotSheet(
-            state = chatState,
-            sheetState = sheetState,
-            onDismiss = { viewModel.chatBot.setOpen(false) },
-            onInputChange = viewModel.chatBot::updateInput,
-            onSend = { scope.launch { viewModel.chatBot.sendCurrentInput() } },
-            onHaircutSelected = { haircut ->
-                openedFrom = null
-                viewModel.onHaircutSelected(haircut)
-            }
-        )
-    }
+    BarberChat(
+        state = chatState,
+        onDismiss = { viewModel.chatBot.setOpen(false) },
+        onInputChange = viewModel.chatBot::updateInput,
+        onSend = { scope.launch { viewModel.chatBot.sendCurrentInput() } },
+        onQuickReplySelected = { reply -> scope.launch { viewModel.chatBot.selectQuickReply(reply) } },
+        onOpenHaircut = { haircut ->
+            openedFrom = null
+            viewModel.onHaircutSelected(haircut)
+        },
+        // Home's try-on is the live camera filter, which not every cut has.
+        onTryOn = viewModel::onTryOnClicked,
+        faceShape = uiState.userFaceShape,
+        canTryOn = HairstyleArCatalog::canTryOn
+    )
 
     if (openCut == null) {
         uiState.selectedHaircut?.let { haircut ->

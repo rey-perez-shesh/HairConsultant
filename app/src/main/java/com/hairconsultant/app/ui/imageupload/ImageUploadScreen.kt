@@ -72,6 +72,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import com.hairconsultant.app.domain.model.Haircut
+import com.hairconsultant.app.ui.chatbot.BarberChat
 import com.hairconsultant.app.ui.components.RaisedScanOverhang
 import com.hairconsultant.app.ui.components.buzzConfirm
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -84,8 +87,6 @@ import coil.compose.AsyncImage
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.google.accompanist.permissions.isGranted
 import com.google.accompanist.permissions.rememberPermissionState
-import com.hairconsultant.app.ui.chatbot.ChatBotSheet
-import com.hairconsultant.app.ui.chatbot.rememberChatBotSheetState
 import com.hairconsultant.app.ui.components.BarberCardDialog
 import com.hairconsultant.app.ui.components.ChatIconButton
 import com.hairconsultant.app.ui.components.OverlayButton
@@ -109,7 +110,6 @@ fun ImageUploadScreen(viewModel: ImageUploadViewModel, onOpenColorStudio: (Uri) 
     val chatState by viewModel.chatState.collectAsState()
     val lookSaved by viewModel.isLookSaved.collectAsState()
     val scanPhotoUri by viewModel.scanPhotoUri.collectAsState()
-    val sheetState = rememberChatBotSheetState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val snackbars = remember { SnackbarHostState() }
@@ -165,7 +165,8 @@ fun ImageUploadScreen(viewModel: ImageUploadViewModel, onOpenColorStudio: (Uri) 
         if (cameraPermission.status.isGranted) openCamera() else cameraPermission.launchPermissionRequest()
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    // While the chat covers Upload, Upload is out of reach for TalkBack too.
+    Box(modifier = Modifier.fillMaxSize().then(if (chatState.isOpen) Modifier.clearAndSetSemantics { } else Modifier)) {
         if (uiState.sourceImageUri == null) {
             UploadEmptyState(
                 scanPhotoUri = scanPhotoUri,
@@ -343,17 +344,22 @@ fun ImageUploadScreen(viewModel: ImageUploadViewModel, onOpenColorStudio: (Uri) 
         )
     }
 
-    if (chatState.isOpen) {
-        ChatBotSheet(
-            state = chatState,
-            sheetState = sheetState,
-            onDismiss = { viewModel.chatBot.setOpen(false) },
-            onInputChange = viewModel.chatBot::updateInput,
-            onSend = { scope.launch { viewModel.chatBot.sendCurrentInput() } },
-            onHaircutSelected = viewModel::onHaircutSelected,
-            onQuickReplySelected = viewModel::onQuickReply
-        )
+    // Trying a cut on puts it on the photo, so the chat steps aside to show it. With no photo yet
+    // it stays open: the barber asks for one there.
+    val tryOnPhoto = { haircut: Haircut ->
+        if (uiState.sourceImageUri != null) viewModel.chatBot.setOpen(false)
+        viewModel.onHaircutSelected(haircut)
     }
+    BarberChat(
+        state = chatState,
+        onDismiss = { viewModel.chatBot.setOpen(false) },
+        onInputChange = viewModel.chatBot::updateInput,
+        onSend = { scope.launch { viewModel.chatBot.sendCurrentInput() } },
+        onQuickReplySelected = viewModel::onQuickReply,
+        onOpenHaircut = tryOnPhoto,
+        onTryOn = tryOnPhoto,
+        faceShape = uiState.scanResult?.faceShape
+    )
 
     val cardHaircut = uiState.selectedHaircut
     val cardImage = uiState.generatedImageUri
