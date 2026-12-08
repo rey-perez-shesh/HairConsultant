@@ -110,6 +110,11 @@ class HomeViewModel(
     fun setHairLengthFilter(length: HairLength?) = updateFilters { it.copy(hairLengthFilter = length) }
     fun setHairTextureFilter(texture: HairTexture?) = updateFilters { it.copy(hairTextureFilter = texture) }
 
+    /** "Show all cuts" when the filters leave nothing: every filter back to All, gender included. */
+    fun clearFilters() = updateFilters {
+        it.copy(genderFilter = null, genderFilterChosen = true, faceShapeFilter = null, hairLengthFilter = null, hairTextureFilter = null)
+    }
+
     private inline fun updateFilters(transform: (HomeUiState) -> HomeUiState) {
         _uiState.update { current ->
             val updated = transform(current)
