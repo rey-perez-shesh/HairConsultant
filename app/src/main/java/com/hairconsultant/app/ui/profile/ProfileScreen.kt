@@ -3,9 +3,30 @@ package com.hairconsultant.app.ui.profile
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.sp
+import com.hairconsultant.app.ui.components.RaisedScanOverhang
+import com.hairconsultant.app.ui.components.SectionHeader
+import com.hairconsultant.app.ui.components.ShopCard
+import com.hairconsultant.app.ui.components.SkeletonBox
+import com.hairconsultant.app.ui.components.wellMarkColor
+import com.hairconsultant.app.ui.components.WellImage
+import com.hairconsultant.app.ui.components.buzzConfirm
+import com.hairconsultant.app.ui.theme.ShopSpacing
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,6 +45,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.LightMode
@@ -50,6 +72,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -77,9 +100,10 @@ import com.hairconsultant.app.domain.model.User
 import com.hairconsultant.app.domain.model.arFilterFavoriteId
 import com.hairconsultant.app.domain.model.colorLookShadeId
 import com.hairconsultant.app.domain.model.isArFilter
+import com.hairconsultant.app.ui.components.BarberCardDialog
 import com.hairconsultant.app.ui.components.FaceFitTiles
 import com.hairconsultant.app.ui.components.OverlayIconButton
-import com.hairconsultant.app.ui.components.StageStamp
+import com.hairconsultant.app.ui.components.StageProgress
 import com.hairconsultant.app.ui.components.StarRatingBar
 import com.hairconsultant.app.ui.components.StatusBarScrim
 import com.hairconsultant.app.ui.deepar.DeepArCurtainsTestScreen
@@ -89,17 +113,30 @@ import com.hairconsultant.app.ui.theme.LocalShopColors
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import com.hairconsultant.app.ui.theme.shellGrain
+import com.hairconsultant.app.ui.theme.mirrorWell
+import com.hairconsultant.app.ui.theme.ShopIcons
 
+/**
+ * [onScanFace], [onUploadPhoto] and [onBrowseCuts] are the empty tabs' ways out. [scrollToTop]
+ * fires when the Profile tab is tapped while already on Profile.
+ */
 @Composable
 fun ProfileScreen(
     viewModel: ProfileViewModel,
     onLoggedOut: () -> Unit,
     isDarkTheme: Boolean,
-    onToggleTheme: () -> Unit
+    onToggleTheme: () -> Unit,
+    onScanFace: () -> Unit,
+    onUploadPhoto: () -> Unit,
+    onBrowseCuts: () -> Unit,
+    scrollToTop: Flow<Unit> = emptyFlow()
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var openLook by remember { mutableStateOf<Consultation?>(null) }
     var tryOnFilter by remember { mutableStateOf<Haircut?>(null) }
+    val listState = rememberLazyListState()
+    LaunchedEffect(scrollToTop) { scrollToTop.collect { listState.animateScrollToItem(0) } }
     // A filter whose style or AR file the dashboard has since removed can't be tried on, so it isn't shown.
     val filters = uiState.favorites.mapNotNull { favorite ->
         favorite.selectedHaircut?.takeIf { favorite.isArFilter && HairstyleArCatalog.shouldUseDeepAr(it) }?.let { favorite to it }
@@ -107,17 +144,21 @@ fun ProfileScreen(
     val looks = uiState.favorites.filterNot { it.isArFilter }
     // Newest first in both lists; a saved look still carries its session's scan once History is cleared.
     val latestScan = (uiState.history.firstOrNull() ?: looks.firstOrNull())?.scanResult
+    val passport = remember(uiState.history) { stylePassport(uiState.history) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            // Clear of the raised Scan button on the tab bar.
+            contentPadding = PaddingValues(bottom = ShopSpacing.Section + RaisedScanOverhang),
+            verticalArrangement = Arrangement.spacedBy(ShopSpacing.Item)
         ) {
             item {
                 ProfileHeader(
                     user = uiState.user,
                     scan = latestScan,
+                    passport = passport,
                     historyCount = uiState.history.size,
                     favoritesCount = filters.size + looks.size,
                     selectedTab = uiState.selectedTab,
@@ -136,7 +177,14 @@ fun ProfileScreen(
 
             val isHistory = uiState.selectedTab == ProfileTab.HISTORY
             if (if (isHistory) uiState.history.isEmpty() else filters.isEmpty() && looks.isEmpty()) {
-                item { EmptyHistoryCard(selectedTab = uiState.selectedTab) }
+                item {
+                    EmptyHistoryCard(
+                        selectedTab = uiState.selectedTab,
+                        onScanFace = onScanFace,
+                        onUploadPhoto = onUploadPhoto,
+                        onBrowseCuts = onBrowseCuts
+                    )
+                }
             } else if (isHistory) {
                 val savedFilterIds = uiState.favorites.filter { it.isArFilter }.map { it.id }.toSet()
                 items(uiState.history, key = { it.id }) { consultation ->
@@ -146,7 +194,8 @@ fun ProfileScreen(
                     ConsultationRow(
                         consultation = consultation,
                         isFavorite = filterSaved ?: consultation.isFavorite,
-                        onToggleFavorite = { viewModel.toggleHistoryFavorite(consultation, filterSaved == true) }
+                        onToggleFavorite = { viewModel.toggleHistoryFavorite(consultation, filterSaved == true) },
+                        onOpenPreview = consultation.resultImageUrl?.let { { openLook = consultation } }
                     )
                 }
             } else {
@@ -154,9 +203,10 @@ fun ProfileScreen(
                     item(key = "filters") {
                         SectionHead("Try-on filters", filters.size)
                         LazyRow(
-                            modifier = Modifier.padding(top = 8.dp),
+                            modifier = Modifier.padding(top = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            contentPadding = PaddingValues(horizontal = 16.dp)
+                            // Room above and below for the tiles' soft shadow, which the row would otherwise clip.
+                            contentPadding = PaddingValues(horizontal = ShopSpacing.ScreenEdge, vertical = 4.dp)
                         ) {
                             items(filters, key = { it.first.id }) { (favorite, haircut) ->
                                 FilterTile(
@@ -213,40 +263,18 @@ fun ProfileScreen(
 /** Names a group inside the Favorites tab, with how many it holds, like the catalog's section heads on Home. */
 @Composable
 private fun SectionHead(title: String, count: Int, modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.Bottom
-    ) {
-        Text(
-            text = title.uppercase(),
-            style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.weight(1f).semantics { heading() }
-        )
-        Text(
-            text = count.toString(),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 3.dp)
-        )
-    }
+    SectionHeader(title = title, detail = count.toString(), modifier = modifier)
 }
 
 /** A favorited AR filter: tap the tile to put it back on your face, the heart to drop it. */
 @Composable
 private fun FilterTile(haircut: Haircut, onTryOn: () -> Unit, onRemove: () -> Unit) {
-    val shop = LocalShopColors.current
-    Card(
-        onClick = onTryOn,
-        modifier = Modifier.width(124.dp),
-        shape = MaterialTheme.shapes.medium,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-    ) {
+    ShopCard(onClick = onTryOn, modifier = Modifier.width(124.dp)) {
         Box {
-            AsyncImage(
+            WellImage(
                 model = haircut.imageUrl,
                 contentDescription = null,
-                modifier = Modifier.fillMaxWidth().aspectRatio(1f).background(shop.imageWell),
+                modifier = Modifier.fillMaxWidth().aspectRatio(1f),
                 contentScale = ContentScale.Crop
             )
             // On the dark well in both themes, so the camera screens' overlay button, not the ink heart.
@@ -277,6 +305,7 @@ private fun FilterTile(haircut: Haircut, onTryOn: () -> Unit, onRemove: () -> Un
 private fun ProfileHeader(
     user: User?,
     scan: ScanResult?,
+    passport: StylePassport,
     historyCount: Int,
     favoritesCount: Int,
     selectedTab: ProfileTab,
@@ -293,6 +322,7 @@ private fun ProfileHeader(
         modifier = Modifier
             .fillMaxWidth()
             .background(shop.shell)
+            .shellGrain(shop.shell)
             .windowInsetsPadding(WindowInsets.statusBars)
             .padding(top = 8.dp)
     ) {
@@ -395,23 +425,33 @@ private fun ProfileHeader(
             )
         }
 
+        PassportStats(
+            passport = passport,
+            modifier = Modifier.padding(start = ShopSpacing.ScreenEdge, end = ShopSpacing.ScreenEdge, bottom = 14.dp)
+        )
+
         val tabs = listOf(
             Triple(ProfileTab.HISTORY, "History", historyCount),
             Triple(ProfileTab.FAVORITES, "Favorites", favoritesCount)
         )
         val selectedIndex = tabs.indexOfFirst { it.first == selectedTab }.coerceAtLeast(0)
+        // Dark mode: part of the navy header. Light mode: white like the header, with a gold
+        // underline and a hairline under them, so the tabs lead into the list below.
+        val dark = shop.isDark
+        val selectedColor = if (dark) shop.onShell else MaterialTheme.colorScheme.onSurface
+        val unselectedColor = if (dark) shop.onShellMuted else MaterialTheme.colorScheme.onSurfaceVariant
         PrimaryTabRow(
             selectedTabIndex = selectedIndex,
-            containerColor = shop.shell,
-            contentColor = shop.onShell,
+            containerColor = if (dark) shop.shell else MaterialTheme.colorScheme.surface,
+            contentColor = selectedColor,
             indicator = {
                 TabRowDefaults.SecondaryIndicator(
                     modifier = Modifier.tabIndicatorOffset(selectedIndex, matchContentSize = false),
                     height = 3.dp,
-                    color = shop.onShell
+                    color = if (dark) shop.onShell else shop.accent
                 )
             },
-            divider = {}
+            divider = { if (!dark) HorizontalDivider(color = MaterialTheme.colorScheme.outline) }
         ) {
             tabs.forEachIndexed { index, (tab, label, count) ->
                 Tab(
@@ -423,11 +463,63 @@ private fun ProfileHeader(
                             Text(count.toString(), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                         }
                     },
-                    selectedContentColor = shop.onShell,
-                    unselectedContentColor = shop.onShellMuted
+                    selectedContentColor = selectedColor,
+                    unselectedContentColor = unselectedColor
                 )
             }
         }
+    }
+}
+
+/**
+ * The style passport's stamp row, under the face shape: previews made, different cuts tried, and
+ * the cut picked most. Framed and labelled in brass, the colour of what's the user's own.
+ */
+@Composable
+private fun PassportStats(passport: StylePassport, modifier: Modifier = Modifier) {
+    val shop = LocalShopColors.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .border(1.dp, shop.accent.copy(alpha = 0.6f), MaterialTheme.shapes.medium)
+    ) {
+        PassportCell(value = passport.previews.toString(), label = "Previews", modifier = Modifier.weight(1f))
+        VerticalDivider(color = shop.accent.copy(alpha = 0.35f))
+        PassportCell(value = passport.cutsTried.toString(), label = "Cuts tried", modifier = Modifier.weight(1f))
+        VerticalDivider(color = shop.accent.copy(alpha = 0.35f))
+        PassportCell(
+            value = passport.topCut ?: "None yet",
+            label = "Most tried",
+            isName = true,
+            modifier = Modifier.weight(1.7f)
+        )
+    }
+}
+
+@Composable
+private fun PassportCell(value: String, label: String, modifier: Modifier = Modifier, isName: Boolean = false) {
+    val shop = LocalShopColors.current
+    Column(
+        modifier = modifier
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .clearAndSetSemantics { contentDescription = "$label: $value" },
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            text = value,
+            style = if (isName) MaterialTheme.typography.titleMedium else MaterialTheme.typography.displaySmall,
+            color = shop.onShell,
+            maxLines = if (isName) 2 else 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = label.uppercase(),
+            style = MaterialTheme.typography.labelSmall,
+            color = shop.accent,
+            letterSpacing = 1.sp,
+            maxLines = 1
+        )
     }
 }
 
@@ -457,60 +549,86 @@ private fun formatConsultationDate(epochMillis: Long): String =
     Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault())
         .format(DateTimeFormatter.ofPattern("MMM d"))
 
+/** An empty tab says what goes there and offers the way to get some, instead of a dead end. */
 @Composable
-private fun EmptyHistoryCard(selectedTab: ProfileTab) {
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        shape = MaterialTheme.shapes.medium,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-    ) {
+private fun EmptyHistoryCard(
+    selectedTab: ProfileTab,
+    onScanFace: () -> Unit,
+    onUploadPhoto: () -> Unit,
+    onBrowseCuts: () -> Unit
+) {
+    val isHistory = selectedTab == ProfileTab.HISTORY
+    ShopCard(modifier = Modifier.fillMaxWidth().padding(horizontal = ShopSpacing.ScreenEdge)) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            modifier = Modifier.fillMaxWidth().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(ShopSpacing.Tight)
         ) {
             Icon(
-                imageVector = if (selectedTab == ProfileTab.HISTORY) Icons.Filled.PhotoCamera else Icons.Filled.FavoriteBorder,
+                imageVector = if (isHistory) ShopIcons.ScanFace else Icons.Filled.FavoriteBorder,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = if (selectedTab == ProfileTab.HISTORY) {
-                    "No consultations yet — try a face scan or upload a photo."
+                text = if (isHistory) "No consultations yet" else "No favorites yet",
+                style = MaterialTheme.typography.titleMedium
+            )
+            Text(
+                text = if (isHistory) {
+                    "Scan your face or upload a photo to get cuts picked for you."
                 } else {
-                    "No favorites yet — tap the heart in an AR try-on, Save look on a preview in Upload, or the heart on a consultation."
+                    "Tap the heart in an AR try-on, Save look on a preview in Upload, or the heart on a consultation."
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
+            // Ink, not gold: Profile's gold is Submit feedback.
+            OutlinedButton(
+                onClick = if (isHistory) onScanFace else onBrowseCuts,
+                modifier = Modifier.padding(top = 4.dp),
+                shape = MaterialTheme.shapes.medium,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)
+            ) {
+                Text(if (isHistory) "Scan your face" else "Browse cuts")
+            }
+            if (isHistory) {
+                TextButton(
+                    onClick = onUploadPhoto,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface)
+                ) {
+                    Text("or upload a photo")
+                }
+            }
         }
     }
 }
 
-/** A past consultation, stamped with how far it got: scanned, a cut picked, a preview generated. */
+/**
+ * A past consultation, marked with how far it got: scanned, a cut picked, a preview generated.
+ * With a preview, tapping the row opens it large ([onOpenPreview]; null when there's none).
+ */
 @Composable
-private fun ConsultationRow(consultation: Consultation, isFavorite: Boolean, onToggleFavorite: () -> Unit) {
+private fun ConsultationRow(
+    consultation: Consultation,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
+    onOpenPreview: (() -> Unit)?
+) {
     val shop = LocalShopColors.current
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        shape = MaterialTheme.shapes.medium,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    val view = LocalView.current
+    ShopCard(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = ShopSpacing.ScreenEdge),
+        onClick = onOpenPreview,
+        onClickLabel = "View preview"
     ) {
         Row(modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            val image = consultation.selectedHaircut?.imageUrl ?: consultation.resultImageUrl ?: consultation.sourceImageUrl
-            if (image != null) {
-                AsyncImage(
-                    model = image,
-                    contentDescription = null,
-                    modifier = Modifier.size(64.dp).clip(MaterialTheme.shapes.small).background(shop.imageWell),
-                    contentScale = ContentScale.Crop
-                )
-            } else {
-                Box(modifier = Modifier.size(64.dp).background(shop.imageWell, MaterialTheme.shapes.small))
-            }
+            // The user's own face first: their generated preview, else the style's picture, else their photo.
+            FirstLoadingImage(
+                images = consultation.lookImages(),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(64.dp).clip(MaterialTheme.shapes.small)
+            )
             Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -536,18 +654,24 @@ private fun ConsultationRow(consultation: Consultation, isFavorite: Boolean, onT
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Row(modifier = Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    StageStamp("Scanned", reached = true)
-                    StageStamp("Picked", reached = consultation.selectedHaircut != null)
-                    StageStamp("Previewed", reached = consultation.resultImageUrl != null)
-                }
+                StageProgress(
+                    picked = consultation.selectedHaircut != null,
+                    previewed = consultation.resultImageUrl != null,
+                    viewable = onOpenPreview != null,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
             }
-            IconButton(onClick = onToggleFavorite) {
+            IconButton(
+                onClick = {
+                    if (!isFavorite) view.buzzConfirm()
+                    onToggleFavorite()
+                }
+            ) {
                 Icon(
                     imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                     contentDescription = if (isFavorite) "Remove from favorites" else "Add to favorites",
-                    // The fit mark, not oxblood: oxblood stays on the screen's one primary action.
-                    tint = if (isFavorite) shop.fit else MaterialTheme.colorScheme.onSurfaceVariant
+                    // The fit mark, not gold: gold stays on the screen's one primary action.
+                    tint = if (isFavorite) shop.accent else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -556,6 +680,42 @@ private fun ConsultationRow(consultation: Consultation, isFavorite: Boolean, onT
 
 /** What a favorite shows: the user's own generated preview when there is one, else the style, else their photo. */
 private fun Consultation.lookImage(): String? = resultImageUrl ?: selectedHaircut?.imageUrl ?: sourceImageUrl
+
+/** [lookImage] and the pictures to fall back on, in order, for [FirstLoadingImage]. */
+private fun Consultation.lookImages(): List<String> =
+    listOfNotNull(resultImageUrl, selectedHaircut?.imageUrl, sourceImageUrl).filter { it.isNotBlank() }.distinct()
+
+/**
+ * The first of [images] that loads, tried in order: a preview whose cache file Android has cleared,
+ * or a picture Storage won't serve, falls through to the next. Scissors only when none loads, so
+ * they never show through a hair cutout's transparent background.
+ */
+@Composable
+private fun FirstLoadingImage(
+    images: List<String>,
+    contentScale: ContentScale,
+    modifier: Modifier = Modifier,
+    contentDescription: String? = null
+) {
+    var index by remember(images) { mutableIntStateOf(0) }
+    var loaded by remember(images) { mutableStateOf(false) }
+    Box(modifier = modifier.mirrorWell(LocalShopColors.current.imageWell), contentAlignment = Alignment.Center) {
+        val image = images.getOrNull(index)
+        if (image == null) {
+            Icon(ShopIcons.Scissors, contentDescription = null, tint = wellMarkColor(), modifier = Modifier.size(28.dp))
+        } else {
+            if (!loaded) SkeletonBox(modifier = Modifier.matchParentSize(), shape = RectangleShape, onWell = true)
+            AsyncImage(
+                model = image,
+                contentDescription = contentDescription,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = contentScale,
+                onSuccess = { loaded = true },
+                onError = { index++ }
+            )
+        }
+    }
+}
 
 private fun Consultation.lookTitle(): String = selectedHaircut?.name
     ?: HairShades.byId(colorLookShadeId)?.let { "${it.name} hair color" }
@@ -570,18 +730,11 @@ private fun FavoriteLookCard(
     modifier: Modifier = Modifier
 ) {
     val shop = LocalShopColors.current
-    Card(
-        onClick = onOpen,
-        modifier = modifier,
-        shape = MaterialTheme.shapes.medium,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-    ) {
-        AsyncImage(
-            model = consultation.lookImage(),
-            contentDescription = null,
-            modifier = Modifier.fillMaxWidth().aspectRatio(LOOK_ASPECT_RATIO).background(shop.imageWell),
-            contentScale = ContentScale.Fit
+    ShopCard(onClick = onOpen, modifier = modifier) {
+        FirstLoadingImage(
+            images = consultation.lookImages(),
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxWidth().aspectRatio(LOOK_ASPECT_RATIO)
         )
         Row(modifier = Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f).padding(vertical = 8.dp)) {
@@ -603,51 +756,62 @@ private fun FavoriteLookCard(
                 Icon(
                     imageVector = Icons.Filled.Favorite,
                     contentDescription = "Remove ${consultation.lookTitle()} from favorites",
-                    tint = shop.fit
+                    tint = shop.accent
                 )
             }
         }
     }
 }
 
-/** A favorite opened large, for a closer look than the grid gives. */
+/** A favorite, or a History row's preview, opened large for a closer look than the list gives. */
 @Composable
 private fun LookDialog(consultation: Consultation, onDismiss: () -> Unit) {
+    var barberCardOpen by remember { mutableStateOf(false) }
+    val haircut = consultation.selectedHaircut
+    if (barberCardOpen && haircut != null) {
+        BarberCardDialog(
+            haircut = haircut,
+            faceShape = consultation.scanResult.faceShape,
+            image = consultation.lookImage(),
+            onDismiss = { barberCardOpen = false }
+        )
+    }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Card(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             shape = MaterialTheme.shapes.large,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
-            AsyncImage(
-                model = consultation.lookImage(),
+            FirstLoadingImage(
+                images = consultation.lookImages(),
+                contentScale = ContentScale.Fit,
                 contentDescription = "${consultation.lookTitle()} preview",
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(LOOK_ASPECT_RATIO)
-                    .background(LocalShopColors.current.imageWell),
-                contentScale = ContentScale.Fit
+                modifier = Modifier.fillMaxWidth().aspectRatio(LOOK_ASPECT_RATIO)
             )
-            Row(
-                modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        consultation.lookTitle(),
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        consultationDetail(consultation),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+            Column(modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 4.dp)) {
+                Text(
+                    consultation.lookTitle(),
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    consultationDetail(consultation),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                // Below the title rather than beside it, so both buttons fit with large system text.
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    if (haircut != null) {
+                        TextButton(onClick = { barberCardOpen = true }) {
+                            Icon(ShopIcons.Clipper, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Text("Barber card", modifier = Modifier.padding(start = 6.dp))
+                        }
+                    }
+                    TextButton(onClick = onDismiss) { Text("Close") }
                 }
-                TextButton(onClick = onDismiss) { Text("Close") }
             }
         }
     }
@@ -674,12 +838,7 @@ private fun FeedbackCard(
     onCommentChanged: (String) -> Unit,
     onSubmit: () -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-        shape = MaterialTheme.shapes.medium,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-    ) {
+    ShopCard(modifier = Modifier.fillMaxWidth().padding(horizontal = ShopSpacing.ScreenEdge, vertical = 6.dp)) {
         Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
             Text("How satisfied are you?", style = MaterialTheme.typography.titleMedium)
             Spacer(modifier = Modifier.height(10.dp))
