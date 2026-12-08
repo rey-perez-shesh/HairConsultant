@@ -12,6 +12,7 @@ import com.hairconsultant.app.data.analysis.HairChangeDetector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -109,7 +110,7 @@ class GeminiImageRepositoryImpl(
                 )
             }
         }
-        val request = GeminiEndpoint.post("gemini-2.5-flash-image:generateContent", requestJson.toString())
+        val request = GeminiEndpoint.post("$IMAGE_MODEL:generateContent", requestJson.toString())
         return extractGeneratedImage(httpClient.await(request))
     }
 
@@ -195,22 +196,37 @@ class GeminiImageRepositoryImpl(
         put("data", Base64.encodeToString(first, Base64.NO_WRAP))
     }
 
-    /** Pulls the first inline image part out of a Gemini generateContent response. */
+    /**
+     * Pulls the finished image out of a Gemini generateContent response: the last inline image
+     * that isn't part of the model's thinking (Gemini 3 image models can include draft images
+     * marked `thought`).
+     */
     private fun extractGeneratedImage(responseBody: String): ByteArray {
         val root = Json.parseToJsonElement(responseBody).jsonObject
         val candidates = root["candidates"]?.jsonArray
             ?: error("Gemini response had no candidates: $responseBody")
         val parts = candidates.firstOrNull()?.jsonObject?.get("content")?.jsonObject?.get("parts")?.jsonArray
             ?: error("Gemini response had no content parts: $responseBody")
-        val base64Data = parts.firstNotNullOfOrNull { part ->
-            part.jsonObject["inlineData"]?.jsonObject?.get("data")?.jsonPrimitive?.contentOrNull
-        } ?: error("Gemini response had no image data: $responseBody")
+        val base64Data = parts.map { it.jsonObject }
+            .filter { it["thought"]?.jsonPrimitive?.booleanOrNull != true }
+            .mapNotNull { it["inlineData"]?.jsonObject?.get("data")?.jsonPrimitive?.contentOrNull }
+            .lastOrNull()
+            ?: error("Gemini response had no image data: $responseBody")
 
         return Base64.decode(base64Data, Base64.NO_WRAP)
     }
 
     private companion object {
         const val TAG = "GeminiImage"
+
+        /**
+         * Nano Banana 2. Tested side by side on the same photos and styles: gemini-2.5-flash-image
+         * mostly handed the photo back with the hair unchanged and left out details such as curtain
+         * bangs; this one restyled the hair every time, kept the face, clothes and portrait framing,
+         * and took about 10-13 s. gemini-3-pro-image also restyled but cropped to a square and
+         * changed the shirt colour. The admin repo's geminiProxy must allow this model too.
+         */
+        const val IMAGE_MODEL = "gemini-3.1-flash-image"
 
         /** Side of the square both pictures are shrunk to for [looksUnchanged]. */
         const val COMPARE_SIZE = 48
