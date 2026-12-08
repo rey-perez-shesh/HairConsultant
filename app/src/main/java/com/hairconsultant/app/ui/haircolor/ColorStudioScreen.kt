@@ -72,6 +72,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import com.hairconsultant.app.ui.components.buzzConfirm
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -131,6 +133,7 @@ fun ColorStudioScreen(
     val ui by viewModel.uiState.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val view = LocalView.current
     val fromPhoto = photoUri != null
     val cameraPermission = rememberPermissionState(Manifest.permission.CAMERA)
     val canRender = remember { context.supportsGlEs3() }
@@ -210,6 +213,7 @@ fun ColorStudioScreen(
                         if (shade == null || status == StudioStatus.STARTING) {
                             viewModel.say(StudioMessage.PICK_SHADE)
                         } else if (!ui.saving) {
+                            view.buzzConfirm()
                             scope.launch {
                                 flash.snapTo(0.6f)
                                 flash.animateTo(0f, tween(180))
