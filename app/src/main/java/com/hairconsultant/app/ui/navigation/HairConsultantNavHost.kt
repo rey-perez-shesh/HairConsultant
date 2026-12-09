@@ -9,9 +9,15 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
@@ -31,8 +37,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavBackStackEntry
@@ -44,6 +52,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.hairconsultant.app.di.AppContainer
+import com.hairconsultant.app.data.remote.offlineAfter
 import com.hairconsultant.app.di.ViewModelFactory
 import com.hairconsultant.app.ui.auth.LoginScreen
 import com.hairconsultant.app.ui.auth.LoginViewModel
@@ -51,6 +60,7 @@ import com.hairconsultant.app.ui.auth.RegisterScreen
 import com.hairconsultant.app.ui.auth.RegisterViewModel
 import com.hairconsultant.app.ui.auth.isValidEmail
 import com.hairconsultant.app.ui.components.HairConsultantBottomBar
+import com.hairconsultant.app.ui.components.OfflineBar
 import com.hairconsultant.app.ui.facescan.FaceScanScreen
 import com.hairconsultant.app.ui.facescan.FaceScanViewModel
 import com.hairconsultant.app.ui.haircolor.ColorStudioScreen
@@ -65,6 +75,7 @@ import com.hairconsultant.app.ui.theme.HairConsultantTheme
 import com.hairconsultant.app.ui.theme.ImageWellDark
 import com.hairconsultant.app.ui.theme.LocalShopColors
 import com.hairconsultant.app.ui.profile.ProfileViewModel
+import kotlin.time.Duration.Companion.seconds
 
 @Composable
 fun HairConsultantNavHost(container: AppContainer) {
@@ -101,6 +112,9 @@ fun HairConsultantNavHost(container: AppContainer) {
     // The email carried between login and sign-up, so it's never typed twice.
     var emailForRegister by rememberSaveable { mutableStateOf<String?>(null) }
     var emailForLogin by rememberSaveable { mutableStateOf<String?>(null) }
+    // Watched only while the app is on screen.
+    val offline by remember { container.networkMonitor.isOnline.offlineAfter(OFFLINE_GRACE) }
+        .collectAsStateWithLifecycle(initialValue = false)
 
     Scaffold(
         // Camera screens stay dark in both themes, including the strip under the status bar.
@@ -142,192 +156,209 @@ fun HairConsultantNavHost(container: AppContainer) {
         // the app is closed), not just while their tab is on the back stack: Face Scan has no tab
         // bar, so leaving it pops its entry, which used to clear the scan.
         val sessionOwner = checkNotNull(LocalViewModelStoreOwner.current)
-        NavHost(
-            navController = navController,
-            startDestination = startDestination,
-            modifier = if (showBottomBar) {
-                // Down to the screen's edge while the chat is open: its message bar keeps itself
-                // above the gesture bar and the keyboard. Otherwise the tab bar's height counts as
-                // already-covered keyboard space, so a text field's ime padding isn't doubled.
-                val bottom = if (chatOpen) 0.dp else padding.calculateBottomPadding()
-                Modifier.padding(bottom = bottom).consumeWindowInsets(PaddingValues(bottom = bottom))
-            } else {
-                Modifier.padding(padding).consumeWindowInsets(padding)
-            },
-            // Fade-through: the old screen fades out quickly, then the new one fades in and settles
-            // from slightly smaller. Camera screens only fade, as a camera preview can't be scaled.
-            enterTransition = { fadeThroughIn() },
-            exitTransition = { fadeOut(tween(FADE_OUT_MILLIS)) },
-            popEnterTransition = { fadeThroughIn() },
-            popExitTransition = { fadeOut(tween(FADE_OUT_MILLIS)) }
-        ) {
-            composable(Screen.Login.route) {
-                val viewModel: LoginViewModel = viewModel(factory = ViewModelFactory(container) { c ->
-                    LoginViewModel(c.authRepository, c.userRepository, c.lastEmailPreference)
-                })
-                // Back from sign-up's "Log in instead", with the email that already has an account.
-                LaunchedEffect(emailForLogin) {
-                    emailForLogin?.let { email ->
-                        viewModel.useEmail(email)
-                        emailForLogin = null
+        val layoutDirection = LocalLayoutDirection.current
+        // The offline bar takes the status bar's place, so while it's up the screen below starts
+        // under it: no status bar height of its own on top, and its headers' status bar inset is
+        // marked as used. Always this Column, bar or not, so the screens keep their state.
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (offline) OfflineBar(overCamera = currentRoute in Screen.fullScreenRoutes)
+            NavHost(
+                navController = navController,
+                startDestination = startDestination,
+                modifier = Modifier.weight(1f).then(
+                    if (showBottomBar) {
+                        // Down to the screen's edge while the chat is open: its message bar keeps itself
+                        // above the gesture bar and the keyboard. Otherwise the tab bar's height counts as
+                        // already-covered keyboard space, so a text field's ime padding isn't doubled.
+                        val bottom = if (chatOpen) 0.dp else padding.calculateBottomPadding()
+                        Modifier.padding(bottom = bottom).consumeWindowInsets(PaddingValues(bottom = bottom))
+                    } else {
+                        val edges = if (!offline) padding else PaddingValues(
+                            start = padding.calculateStartPadding(layoutDirection),
+                            end = padding.calculateEndPadding(layoutDirection),
+                            bottom = padding.calculateBottomPadding()
+                        )
+                        Modifier.padding(edges).consumeWindowInsets(edges)
                     }
-                }
-                LoginScreen(
-                    viewModel = viewModel,
-                    onLoginSuccess = {
-                        val next = if (container.introPreference.seen.value) Screen.Home.route else Screen.Intro.route
-                        navController.navigate(next) { popUpTo(0) }
-                    },
-                    onCreateAccountClick = { email ->
-                        emailForRegister = email.trim().takeIf(::isValidEmail)
-                        navController.navigate(Screen.Register.route)
-                    }
-                )
-            }
-            composable(Screen.Intro.route) {
-                IntroScreen(
-                    onDone = {
-                        container.introPreference.markSeen()
-                        navController.navigate(Screen.Home.route) { popUpTo(0) }
-                    }
-                )
-            }
-            composable(Screen.Register.route) {
-                val viewModel: RegisterViewModel = viewModel(factory = ViewModelFactory(container) { c ->
-                    RegisterViewModel(c.authRepository, c.userRepository, c.lastEmailPreference, initialEmail = emailForRegister)
-                })
-                RegisterScreen(
-                    viewModel = viewModel,
-                    onRegisterSuccess = {
-                        navController.navigate(Screen.Login.route) { popUpTo(0) }
-                    },
-                    onBackToLoginClick = { navController.popBackStack() },
-                    onLogInInstead = { email ->
-                        emailForLogin = email.trim()
-                        if (!navController.popBackStack(Screen.Login.route, inclusive = false)) {
-                            navController.navigate(Screen.Login.route) { popUpTo(0) }
+                ).then(if (offline) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier),
+                // Fade-through: the old screen fades out quickly, then the new one fades in and settles
+                // from slightly smaller. Camera screens only fade, as a camera preview can't be scaled.
+                enterTransition = { fadeThroughIn() },
+                exitTransition = { fadeOut(tween(FADE_OUT_MILLIS)) },
+                popEnterTransition = { fadeThroughIn() },
+                popExitTransition = { fadeOut(tween(FADE_OUT_MILLIS)) }
+            ) {
+                composable(Screen.Login.route) {
+                    val viewModel: LoginViewModel = viewModel(factory = ViewModelFactory(container) { c ->
+                        LoginViewModel(c.authRepository, c.userRepository, c.lastEmailPreference)
+                    })
+                    // Back from sign-up's "Log in instead", with the email that already has an account.
+                    LaunchedEffect(emailForLogin) {
+                        emailForLogin?.let { email ->
+                            viewModel.useEmail(email)
+                            emailForLogin = null
                         }
                     }
-                )
-            }
-            // Going to and from the Color Studio is quicker than the default tab cross-fade: its
-            // camera only starts once the transition has finished, so a slow one is a black screen.
-            val exitToStudio: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition? = {
-                if (targetState.destination.route == Screen.ColorStudio.route) fadeOut(tween(220)) else null
-            }
-            val returnFromStudio: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition? = {
-                if (initialState.destination.route == Screen.ColorStudio.route) fadeIn(tween(160)) else null
-            }
-
-            composable(
-                route = Screen.ColorStudio.route,
-                arguments = listOf(
-                    navArgument(Screen.ColorStudio.PHOTO_ARG) {
-                        type = NavType.StringType
-                        nullable = true
-                        defaultValue = null
-                    }
-                ),
-                enterTransition = {
-                    fadeIn(tween(220, easing = EaseOutStrong)) + scaleIn(tween(220, easing = EaseOutStrong), initialScale = 0.96f)
-                },
-                exitTransition = { fadeOut(tween(160)) },
-                popExitTransition = { fadeOut(tween(160)) }
-            ) { entry ->
-                val viewModel: ColorStudioViewModel = viewModel(factory = ViewModelFactory(container) { c ->
-                    ColorStudioViewModel(c.authRepository, c.consultationRepository, c.mediaStorageRepository)
-                })
-                // Camera screens stay dark in both modes, so their gold controls show over the feed.
-                HairConsultantTheme(darkTheme = true) {
-                    ColorStudioScreen(
+                    LoginScreen(
                         viewModel = viewModel,
-                        photoUri = entry.arguments?.getString(Screen.ColorStudio.PHOTO_ARG)?.let(Uri::parse),
-                        onClose = { navController.popBackStack() },
-                        onViewLooks = {
-                            navController.navigate(Screen.Profile.route) {
-                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
+                        onLoginSuccess = {
+                            val next = if (container.introPreference.seen.value) Screen.Home.route else Screen.Intro.route
+                            navController.navigate(next) { popUpTo(0) }
+                        },
+                        onCreateAccountClick = { email ->
+                            emailForRegister = email.trim().takeIf(::isValidEmail)
+                            navController.navigate(Screen.Register.route)
+                        }
+                    )
+                }
+                composable(Screen.Intro.route) {
+                    IntroScreen(
+                        onDone = {
+                            container.introPreference.markSeen()
+                            navController.navigate(Screen.Home.route) { popUpTo(0) }
+                        }
+                    )
+                }
+                composable(Screen.Register.route) {
+                    val viewModel: RegisterViewModel = viewModel(factory = ViewModelFactory(container) { c ->
+                        RegisterViewModel(c.authRepository, c.userRepository, c.lastEmailPreference, initialEmail = emailForRegister)
+                    })
+                    RegisterScreen(
+                        viewModel = viewModel,
+                        onRegisterSuccess = {
+                            navController.navigate(Screen.Login.route) { popUpTo(0) }
+                        },
+                        onBackToLoginClick = { navController.popBackStack() },
+                        onLogInInstead = { email ->
+                            emailForLogin = email.trim()
+                            if (!navController.popBackStack(Screen.Login.route, inclusive = false)) {
+                                navController.navigate(Screen.Login.route) { popUpTo(0) }
                             }
                         }
                     )
                 }
-            }
-            composable(Screen.Home.route, exitTransition = exitToStudio, popEnterTransition = returnFromStudio) {
-                val viewModel: HomeViewModel = viewModel(factory = ViewModelFactory(container) { c ->
-                    HomeViewModel(
-                        c.haircutRepository,
-                        c.geminiChatRepository,
-                        c.chatBotController,
-                        c.authRepository,
-                        c.userRepository,
-                        c.consultationRepository
-                    )
-                })
-                LaunchedEffect(Unit) { viewModel.activateChat() }
-                HomeScreen(
-                    viewModel = viewModel,
-                    onOpenColorStudio = { openColorStudio(null) },
-                    scrollToTop = homeReselected
-                )
-            }
-            composable(Screen.FaceScan.route, exitTransition = exitToStudio, popEnterTransition = returnFromStudio) {
-                val viewModel: FaceScanViewModel = viewModel(viewModelStoreOwner = sessionOwner, factory = ViewModelFactory(container) { c ->
-                    FaceScanViewModel(
-                        c.faceAnalyzer,
-                        c.hairstyleRecommender,
-                        c.faceLandmarkStore,
-                        c.geminiChatRepository,
-                        c.chatBotController,
-                        c.authRepository,
-                        c.userRepository,
-                        c.consultationRepository,
-                        c.scanPhotoStore
-                    )
-                })
-                LaunchedEffect(Unit) { viewModel.activateChat() }
-                HairConsultantTheme(darkTheme = true) {
-                    FaceScanScreen(viewModel = viewModel, onOpenColorStudio = { openColorStudio(null) })
+                // Going to and from the Color Studio is quicker than the default tab cross-fade: its
+                // camera only starts once the transition has finished, so a slow one is a black screen.
+                val exitToStudio: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition? = {
+                    if (targetState.destination.route == Screen.ColorStudio.route) fadeOut(tween(220)) else null
                 }
-            }
-            composable(Screen.ImageUpload.route, exitTransition = exitToStudio, popEnterTransition = returnFromStudio) {
-                val viewModel: ImageUploadViewModel = viewModel(viewModelStoreOwner = sessionOwner, factory = ViewModelFactory(container) { c ->
-                    ImageUploadViewModel(
-                        c.faceAnalyzer,
-                        c.hairstyleRecommender,
-                        c.geminiImageRepository,
-                        c.geminiChatRepository,
-                        c.chatBotController,
-                        c.authRepository,
-                        c.userRepository,
-                        c.consultationRepository,
-                        c.mediaStorageRepository,
-                        c.scanPhotoStore
+                val returnFromStudio: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition? = {
+                    if (initialState.destination.route == Screen.ColorStudio.route) fadeIn(tween(160)) else null
+                }
+
+                composable(
+                    route = Screen.ColorStudio.route,
+                    arguments = listOf(
+                        navArgument(Screen.ColorStudio.PHOTO_ARG) {
+                            type = NavType.StringType
+                            nullable = true
+                            defaultValue = null
+                        }
+                    ),
+                    enterTransition = {
+                        fadeIn(tween(220, easing = EaseOutStrong)) + scaleIn(tween(220, easing = EaseOutStrong), initialScale = 0.96f)
+                    },
+                    exitTransition = { fadeOut(tween(160)) },
+                    popExitTransition = { fadeOut(tween(160)) }
+                ) { entry ->
+                    val viewModel: ColorStudioViewModel = viewModel(factory = ViewModelFactory(container) { c ->
+                        ColorStudioViewModel(c.authRepository, c.consultationRepository, c.mediaStorageRepository)
+                    })
+                    // Camera screens stay dark in both modes, so their gold controls show over the feed.
+                    HairConsultantTheme(darkTheme = true) {
+                        ColorStudioScreen(
+                            viewModel = viewModel,
+                            photoUri = entry.arguments?.getString(Screen.ColorStudio.PHOTO_ARG)?.let(Uri::parse),
+                            onClose = { navController.popBackStack() },
+                            onViewLooks = {
+                                navController.navigate(Screen.Profile.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            }
+                        )
+                    }
+                }
+                composable(Screen.Home.route, exitTransition = exitToStudio, popEnterTransition = returnFromStudio) {
+                    val viewModel: HomeViewModel = viewModel(factory = ViewModelFactory(container) { c ->
+                        HomeViewModel(
+                            c.haircutRepository,
+                            c.geminiChatRepository,
+                            c.chatBotController,
+                            c.authRepository,
+                            c.userRepository,
+                            c.consultationRepository
+                        )
+                    })
+                    LaunchedEffect(Unit) { viewModel.activateChat() }
+                    HomeScreen(
+                        viewModel = viewModel,
+                        onOpenColorStudio = { openColorStudio(null) },
+                        scrollToTop = homeReselected
                     )
-                })
-                LaunchedEffect(Unit) { viewModel.activateChat() }
-                ImageUploadScreen(viewModel = viewModel, onOpenColorStudio = openColorStudio)
-            }
-            composable(Screen.Profile.route) {
-                val viewModel: ProfileViewModel = viewModel(factory = ViewModelFactory(container) { c ->
-                    ProfileViewModel(c.authRepository, c.userRepository, c.consultationRepository, c.feedbackRepository)
-                })
-                ProfileScreen(
-                    viewModel = viewModel,
-                    isDarkTheme = darkTheme,
-                    onToggleTheme = { container.themePreference.setDarkMode(!darkTheme) },
-                    onLoggedOut = { navController.navigate(Screen.Login.route) { popUpTo(0) } },
-                    onScanFace = { goToTab(Screen.FaceScan.route) },
-                    onUploadPhoto = { goToTab(Screen.ImageUpload.route) },
-                    onBrowseCuts = { goToTab(Screen.Home.route) },
-                    scrollToTop = profileReselected
-                )
+                }
+                composable(Screen.FaceScan.route, exitTransition = exitToStudio, popEnterTransition = returnFromStudio) {
+                    val viewModel: FaceScanViewModel = viewModel(viewModelStoreOwner = sessionOwner, factory = ViewModelFactory(container) { c ->
+                        FaceScanViewModel(
+                            c.faceAnalyzer,
+                            c.hairstyleRecommender,
+                            c.faceLandmarkStore,
+                            c.geminiChatRepository,
+                            c.chatBotController,
+                            c.authRepository,
+                            c.userRepository,
+                            c.consultationRepository,
+                            c.scanPhotoStore
+                        )
+                    })
+                    LaunchedEffect(Unit) { viewModel.activateChat() }
+                    HairConsultantTheme(darkTheme = true) {
+                        FaceScanScreen(viewModel = viewModel, onOpenColorStudio = { openColorStudio(null) })
+                    }
+                }
+                composable(Screen.ImageUpload.route, exitTransition = exitToStudio, popEnterTransition = returnFromStudio) {
+                    val viewModel: ImageUploadViewModel = viewModel(viewModelStoreOwner = sessionOwner, factory = ViewModelFactory(container) { c ->
+                        ImageUploadViewModel(
+                            c.faceAnalyzer,
+                            c.hairstyleRecommender,
+                            c.geminiImageRepository,
+                            c.geminiChatRepository,
+                            c.chatBotController,
+                            c.authRepository,
+                            c.userRepository,
+                            c.consultationRepository,
+                            c.mediaStorageRepository,
+                            c.scanPhotoStore
+                        )
+                    })
+                    LaunchedEffect(Unit) { viewModel.activateChat() }
+                    ImageUploadScreen(viewModel = viewModel, onOpenColorStudio = openColorStudio)
+                }
+                composable(Screen.Profile.route) {
+                    val viewModel: ProfileViewModel = viewModel(factory = ViewModelFactory(container) { c ->
+                        ProfileViewModel(c.authRepository, c.userRepository, c.consultationRepository, c.feedbackRepository)
+                    })
+                    ProfileScreen(
+                        viewModel = viewModel,
+                        isDarkTheme = darkTheme,
+                        onToggleTheme = { container.themePreference.setDarkMode(!darkTheme) },
+                        onLoggedOut = { navController.navigate(Screen.Login.route) { popUpTo(0) } },
+                        onScanFace = { goToTab(Screen.FaceScan.route) },
+                        onUploadPhoto = { goToTab(Screen.ImageUpload.route) },
+                        onBrowseCuts = { goToTab(Screen.Home.route) },
+                        scrollToTop = profileReselected
+                    )
+                }
             }
         }
     }
 }
 
 private const val FADE_OUT_MILLIS = 90
+
+/** How long the connection must be gone before the offline bar shows: longer than a Wi-Fi to mobile data hand-over. */
+private val OFFLINE_GRACE = 3.seconds
 
 private fun AnimatedContentTransitionScope<NavBackStackEntry>.fadeThroughIn(): EnterTransition {
     val fade = fadeIn(tween(durationMillis = 220, delayMillis = FADE_OUT_MILLIS, easing = EaseOutStrong))
