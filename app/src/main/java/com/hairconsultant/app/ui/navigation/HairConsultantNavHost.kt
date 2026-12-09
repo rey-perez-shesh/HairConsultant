@@ -3,12 +3,15 @@ package com.hairconsultant.app.ui.navigation
 import android.app.Activity
 import android.net.Uri
 import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
@@ -37,6 +40,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
@@ -75,6 +79,7 @@ import com.hairconsultant.app.ui.theme.HairConsultantTheme
 import com.hairconsultant.app.ui.theme.ImageWellDark
 import com.hairconsultant.app.ui.theme.LocalShopColors
 import com.hairconsultant.app.ui.profile.ProfileViewModel
+import kotlin.math.sign
 import kotlin.time.Duration.Companion.seconds
 
 @Composable
@@ -115,6 +120,7 @@ fun HairConsultantNavHost(container: AppContainer) {
     // Watched only while the app is on screen.
     val offline by remember { container.networkMonitor.isOnline.offlineAfter(OFFLINE_GRACE) }
         .collectAsStateWithLifecycle(initialValue = false)
+    val slidePx = with(LocalDensity.current) { SLIDE_DISTANCE.roundToPx() }
 
     Scaffold(
         // Camera screens stay dark in both themes, including the strip under the status bar.
@@ -125,7 +131,13 @@ fun HairConsultantNavHost(container: AppContainer) {
             else -> MaterialTheme.colorScheme.background
         },
         bottomBar = {
-            if (showBottomBar && !chatOpen) {
+            // Fades in step with the screens rather than popping: it keeps its full height while
+            // it shows, so the screen above never resizes mid-fade, and leaves as the old screen does.
+            AnimatedVisibility(
+                visible = showBottomBar && !chatOpen,
+                enter = fadeIn(tween(durationMillis = 210, delayMillis = FADE_OUT_MILLIS, easing = EaseOutStrong)),
+                exit = fadeOut(tween(FADE_OUT_MILLIS))
+            ) {
                 HairConsultantBottomBar(
                     currentRoute = currentRoute,
                     onItemSelected = { route -> if (route == currentRoute) reselectedTabs.tryEmit(route) else goToTab(route) },
@@ -183,10 +195,12 @@ fun HairConsultantNavHost(container: AppContainer) {
                 ).then(if (offline) Modifier.consumeWindowInsets(WindowInsets.statusBars) else Modifier),
                 // Fade-through: the old screen fades out quickly, then the new one fades in and settles
                 // from slightly smaller. Camera screens only fade, as a camera preview can't be scaled.
-                enterTransition = { fadeThroughIn() },
-                exitTransition = { fadeOut(tween(FADE_OUT_MILLIS)) },
-                popEnterTransition = { fadeThroughIn() },
-                popExitTransition = { fadeOut(tween(FADE_OUT_MILLIS)) }
+                // Between screens that sit side by side (the tabs, log in and sign up) both also slide
+                // a little the way you're going, so next and back feel like moving along a row.
+                enterTransition = { pageEnter(slidePx) },
+                exitTransition = { pageExit(slidePx) },
+                popEnterTransition = { pageEnter(slidePx) },
+                popExitTransition = { pageExit(slidePx) }
             ) {
                 composable(Screen.Login.route) {
                     val viewModel: LoginViewModel = viewModel(factory = ViewModelFactory(container) { c ->
@@ -360,11 +374,41 @@ private const val FADE_OUT_MILLIS = 90
 /** How long the connection must be gone before the offline bar shows: longer than a Wi-Fi to mobile data hand-over. */
 private val OFFLINE_GRACE = 3.seconds
 
-private fun AnimatedContentTransitionScope<NavBackStackEntry>.fadeThroughIn(): EnterTransition {
+/** How far screens slide when moving between side-by-side ones: the incoming screen travels all of it. */
+private val SLIDE_DISTANCE = 30.dp
+
+/**
+ * Screens you move between side by side, each row left to right: log in then sign up, and the tabs
+ * in the tab bar's order. The camera screens aren't here: they only fade, like any other move.
+ */
+private val sideBySide = listOf(
+    listOf(Screen.Login.route, Screen.Register.route),
+    listOf(Screen.Home.route, Screen.ImageUpload.route, Screen.Profile.route)
+)
+
+/** 1 when [to] is right of [from] in the same row, -1 when left of it, 0 when they aren't in one row. */
+internal fun slideDirection(from: String?, to: String?): Int {
+    val row = sideBySide.firstOrNull { from in it && to in it } ?: return 0
+    return (row.indexOf(to) - row.indexOf(from)).sign
+}
+
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.pageEnter(slidePx: Int): EnterTransition {
     val fade = fadeIn(tween(durationMillis = 220, delayMillis = FADE_OUT_MILLIS, easing = EaseOutStrong))
-    return if (targetState.destination.route in Screen.fullScreenRoutes) {
-        fade
+    val direction = slideDirection(initialState.destination.route, targetState.destination.route)
+    return when {
+        direction != 0 -> fade + slideInHorizontally(tween(durationMillis = 220 + FADE_OUT_MILLIS, easing = EaseOutStrong)) { direction * slidePx }
+        targetState.destination.route in Screen.fullScreenRoutes -> fade
+        else -> fade + scaleIn(tween(durationMillis = 220, delayMillis = FADE_OUT_MILLIS, easing = EaseOutStrong), initialScale = 0.96f)
+    }
+}
+
+/** The old screen leaves within the quick fade, so it's never kept on screen longer than before. */
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.pageExit(slidePx: Int): ExitTransition {
+    val fade = fadeOut(tween(FADE_OUT_MILLIS))
+    val direction = slideDirection(initialState.destination.route, targetState.destination.route)
+    return if (direction != 0) {
+        fade + slideOutHorizontally(tween(FADE_OUT_MILLIS)) { -direction * slidePx / 3 }
     } else {
-        fade + scaleIn(tween(durationMillis = 220, delayMillis = FADE_OUT_MILLIS, easing = EaseOutStrong), initialScale = 0.96f)
+        fade
     }
 }
