@@ -58,4 +58,41 @@ class GeminiHairKnowledgeRetrieverTest {
 
         assertEquals("chunk embeddings should only be computed once, not per query", chunks.size, chunkEmbedCalls)
     }
+
+    @Test
+    fun embedsAllPassagesInOneBatchAndEachQueryOnItsOwn() = runBlocking {
+        var batches = 0
+        var queries = 0
+        val batchingEmbedder = object : TextEmbedder {
+            override suspend fun embed(text: String): FloatArray {
+                queries++
+                return floatArrayOf(1f, 0f, 0f)
+            }
+
+            override suspend fun embedAll(texts: List<String>): List<FloatArray> {
+                batches++
+                return texts.map { axisVectors.getValue(it) }
+            }
+        }
+        val retriever = GeminiHairKnowledgeRetriever(batchingEmbedder, chunks)
+
+        retriever.retrieve("first question", topK = 1)
+        val second = retriever.retrieve("second question", topK = 1)
+
+        assertEquals("passages are embedded once, in one request", 1, batches)
+        assertEquals("each question is embedded on its own", 2, queries)
+        assertEquals(listOf("round face shape guidance"), second.getOrThrow())
+    }
+
+    @Test
+    fun aBatchWithTheWrongCountFailsSoTheChatFallsBack() = runBlocking {
+        val shortBatch = object : TextEmbedder {
+            override suspend fun embed(text: String) = floatArrayOf(1f, 0f, 0f)
+            override suspend fun embedAll(texts: List<String>) = listOf(floatArrayOf(1f, 0f, 0f))
+        }
+
+        val result = GeminiHairKnowledgeRetriever(shortBatch, chunks).retrieve("question", topK = 1)
+
+        assertTrue(result.isFailure)
+    }
 }

@@ -1,5 +1,6 @@
 package com.hairconsultant.app.data.remote.gemini
 
+import android.util.Log
 import com.hairconsultant.app.data.HairKnowledgeBase
 import com.hairconsultant.app.data.HaircutLengths
 import com.hairconsultant.app.domain.model.ChatMessage
@@ -109,7 +110,7 @@ class GeminiChatRepositoryImpl(
             // network for the embedding call), fall back to the full reference text so the chat
             // still answers, just less precisely targeted.
             val knowledge = retriever.retrieve(userMessage)
-                .getOrElse { HairKnowledgeBase.chunks.map { it.text } }
+                .getOrElse { allKnowledge(it) }
             val requestJson = buildJsonObject {
                 put(
                     "systemInstruction",
@@ -260,7 +261,7 @@ class GeminiChatRepositoryImpl(
             // Retrieve knowledge for what this user actually discussed (not a canned sentence), so
             // the passages reasoned over match their face shape, texture, treatments and lifestyle.
             val knowledge = retriever.retrieve("$userProfile $userSaid".takeLast(MAX_RETRIEVAL_QUERY_CHARS), RANK_KNOWLEDGE_TOP_K)
-                .getOrElse { HairKnowledgeBase.chunks.map { it.text } }
+                .getOrElse { allKnowledge(it) }
             val transcript = consultation.joinToString(separator = "\n") { "${it.sender.name}: ${it.text}" }
             val catalog = candidates.joinToString(separator = "\n") { haircut ->
                 "- id=${haircut.id} | \"${haircut.name}\" | ${haircut.length.displayName}, ${haircut.texture.displayName} | " +
@@ -358,6 +359,12 @@ class GeminiChatRepositoryImpl(
         return text
     }
 
+    /** Every passage, when the search for the relevant ones fails: the answer still has the knowledge, just less targeted. */
+    private fun allKnowledge(error: Throwable): List<String> {
+        Log.w(TAG, "Knowledge search failed; using every passage", error)
+        return HairKnowledgeBase.chunks.map { it.text }
+    }
+
     private fun buildSystemPrompt(retrievedKnowledge: List<String>, conversationSummary: String?): String = buildString {
         append(INSTRUCTIONS)
         if (!conversationSummary.isNullOrBlank()) {
@@ -372,6 +379,7 @@ class GeminiChatRepositoryImpl(
     }
 
     private companion object {
+        const val TAG = "GeminiChat"
         const val RANK_THINKING_BUDGET = 2048
         const val RANK_KNOWLEDGE_TOP_K = 6
         const val MAX_RETRIEVAL_QUERY_CHARS = 2000
@@ -398,7 +406,9 @@ class GeminiChatRepositoryImpl(
             "message" is shown in the chat above the {count} style pictures: one short opening
             sentence tying the picks to what the user asked for, then one sentence per pick in the
             same order, naming each style exactly as written in the candidate list and saying why
-            it fits. Plain text, no markdown, no bullet characters.
+            it fits. Plain text, no markdown, no bullet characters. Write it in the language the
+            user used in this consultation (English, Tagalog, or Taglish), keeping style names
+            exactly as written in the candidate list.
         """.trimIndent()
 
         val EXTRACT_PREFERENCES_INSTRUCTIONS: String = """
@@ -435,8 +445,8 @@ class GeminiChatRepositoryImpl(
 
         val INSTRUCTIONS: String = """
             You are the AI hair consultant inside the HairConsultant app. You help users pick a
-            hairstyle and understand hair care, reasoning from the hairstyling knowledge below —
-            never from generic guesses.
+            hairstyle and understand hair and beard care (barber terms, products, trims, scalp
+            care), reasoning from the hairstyling knowledge below — never from generic guesses.
         """.trimIndent()
 
         val RULES: String = """
@@ -451,6 +461,12 @@ class GeminiChatRepositoryImpl(
             - When you do mention a specific style, spell its name exactly as it appears in the
               catalog (matching case and punctuation) — the app finds the styles you name by
               that exact spelling to show their pictures. Recommend at most 3-4 styles per reply.
+            - The catalog rules are about haircuts only. Beard styles, products, barber terms
+              (clipper guard numbers, fade types) and care routines from the knowledge can be
+              named and explained freely.
+            - For hair loss, thinning, or scalp problems, share the general guidance from the
+              knowledge but never diagnose a condition or suggest prescription medicines or
+              doses; suggest a dermatologist whenever the knowledge says to.
             - Ground every recommendation or answer in the reference knowledge above: name the
               specific mechanism (e.g. "adds width at the jaw", "needs extra moisture because
               tightly-curled hair is driest") rather than giving a generic compliment.
@@ -460,6 +476,9 @@ class GeminiChatRepositoryImpl(
             - If none of the knowledge above actually answers the question, say so plainly instead
               of guessing.
             - Keep replies conversational and concise: 2-4 sentences, no headers or bullet lists.
+            - Reply in the language of the user's latest message: English, Tagalog, or Taglish (the
+              everyday mix of both), matching how they write. Never translate catalog style names
+              (the app matches them exactly), and keep barber terms like "fade" or "#2" as they are.
         """.trimIndent()
     }
 }

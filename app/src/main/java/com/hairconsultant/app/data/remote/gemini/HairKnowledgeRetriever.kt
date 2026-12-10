@@ -1,11 +1,14 @@
 package com.hairconsultant.app.data.remote.gemini
 
+import android.util.Log
 import com.hairconsultant.app.data.HairKnowledgeBase
 import com.hairconsultant.app.data.HairKnowledgeBase.KnowledgeChunk
 import kotlin.math.sqrt
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.float
 import kotlinx.serialization.json.jsonArray
@@ -31,9 +34,15 @@ interface HairKnowledgeRetriever {
     }
 }
 
-/** Produces an embedding vector for a piece of text. Swappable so retrieval logic is testable without a network call. */
+/**
+ * Produces embedding vectors. Swappable so retrieval logic is testable without a network call.
+ * [embed] is for a question; [embedAll] for the knowledge passages, which a real model can do in
+ * one request (and tune for being searched) instead of one request per passage.
+ */
 fun interface TextEmbedder {
     suspend fun embed(text: String): FloatArray
+
+    suspend fun embedAll(texts: List<String>): List<FloatArray> = texts.map { embed(it) }
 }
 
 class GeminiHairKnowledgeRetriever(
@@ -46,7 +55,11 @@ class GeminiHairKnowledgeRetriever(
 
     override suspend fun retrieve(query: String, topK: Int): Result<List<String>> = runCatching {
         val embeddings = chunkEmbeddings ?: mutex.withLock {
-            chunkEmbeddings ?: chunks.map { embedder.embed(it.text) }.also { chunkEmbeddings = it }
+            chunkEmbeddings ?: embedder.embedAll(chunks.map { it.text }).also { vectors ->
+                check(vectors.size == chunks.size) { "Got ${vectors.size} embeddings for ${chunks.size} passages" }
+                chunkEmbeddings = vectors
+                Log.i(TAG, "Indexed ${chunks.size} knowledge passages")
+            }
         }
         val queryEmbedding = embedder.embed(query)
         chunks.indices
@@ -56,6 +69,8 @@ class GeminiHairKnowledgeRetriever(
     }
 
     internal companion object {
+        const val TAG = "HairKnowledge"
+
         fun cosineSimilarity(a: FloatArray, b: FloatArray): Float {
             var dot = 0f
             var normA = 0f
@@ -70,31 +85,61 @@ class GeminiHairKnowledgeRetriever(
     }
 }
 
-/** Calls Gemini's text-embedding-004 model to turn text into a vector. */
+/**
+ * Turns text into vectors with Gemini's gemini-embedding-001 (text-embedding-004, used before, was
+ * shut down by Google in January 2026). Passages are embedded in one batchEmbedContents request,
+ * tuned as documents to be searched; a question is embedded on its own, tuned as a search query.
+ * Both ask for 768 numbers, one of the sizes Google recommends, which keeps the reply small.
+ */
 class HttpGeminiTextEmbedder(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
         .build()
 ) : TextEmbedder {
 
     override suspend fun embed(text: String): FloatArray {
-        check(GeminiEndpoint.isConfigured) {
-            GeminiEndpoint.NOT_CONFIGURED_MESSAGE
-        }
-        val requestJson = buildJsonObject {
-            put(
-                "content",
-                buildJsonObject { putJsonArray("parts") { add(buildJsonObject { put("text", text) }) } }
-            )
-        }
-        val request = GeminiEndpoint.post("text-embedding-004:embedContent", requestJson.toString())
-
-        val responseBody = httpClient.awaitBody(request)
-        val values = Json.parseToJsonElement(responseBody).jsonObject["embedding"]
+        val body = embedRequest(text, QUERY_TASK).toString()
+        val response = post("$MODEL:embedContent", body)
+        val values = Json.parseToJsonElement(response).jsonObject["embedding"]
             ?.jsonObject?.get("values")?.jsonArray
-            ?: error("Gemini embedding response had no values: $responseBody")
-        return FloatArray(values.size) { values[it].jsonPrimitive.float }
+            ?: error("Gemini embedding response had no values: $response")
+        return values.toFloatArray()
+    }
+
+    override suspend fun embedAll(texts: List<String>): List<FloatArray> {
+        if (texts.isEmpty()) return emptyList()
+        val body = buildJsonObject {
+            putJsonArray("requests") { texts.forEach { add(embedRequest(it, DOCUMENT_TASK)) } }
+        }.toString()
+        val response = post("$MODEL:batchEmbedContents", body)
+        val embeddings = Json.parseToJsonElement(response).jsonObject["embeddings"]?.jsonArray
+            ?: error("Gemini batch embedding response had no embeddings: $response")
+        return embeddings.map { embedding ->
+            embedding.jsonObject["values"]?.jsonArray?.toFloatArray()
+                ?: error("Gemini batch embedding had an entry without values")
+        }
+    }
+
+    private suspend fun post(modelAndMethod: String, body: String): String {
+        check(GeminiEndpoint.isConfigured) { GeminiEndpoint.NOT_CONFIGURED_MESSAGE }
+        return httpClient.awaitBody(GeminiEndpoint.post(modelAndMethod, body))
+    }
+
+    private fun embedRequest(text: String, taskType: String): JsonObject = buildJsonObject {
+        put("model", "models/$MODEL")
+        put("content", buildJsonObject { putJsonArray("parts") { add(buildJsonObject { put("text", text) }) } })
+        put("taskType", taskType)
+        put("outputDimensionality", DIMENSIONS)
+    }
+
+    private fun JsonArray.toFloatArray(): FloatArray = FloatArray(size) { this[it].jsonPrimitive.float }
+
+    private companion object {
+        const val MODEL = "gemini-embedding-001"
+        const val DOCUMENT_TASK = "RETRIEVAL_DOCUMENT"
+        const val QUERY_TASK = "RETRIEVAL_QUERY"
+        const val DIMENSIONS = 768
     }
 }

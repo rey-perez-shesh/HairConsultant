@@ -6,7 +6,10 @@ package com.hairconsultant.app.data
  * reasoned from real hairstyling/dermatology guidance instead of a hard-coded decision tree.
  * Covers: face-shape principles, the Andre Walker hair-type system and its care needs, the two
  * chemical treatments this app tracks (rebonding, perming), lifestyle-fit considerations
- * (maintenance load, climate, workplace norms), and hair colour by skin undertone and depth.
+ * (maintenance load, climate, workplace norms), hair colour by skin undertone and depth, barber
+ * terms (clipper guards, fades and tapers), beards, styling products, scalp care, thinning hair,
+ * and how often each kind of cut needs a trim. Health topics stay general and say when to see a
+ * dermatologist; they never diagnose or name prescription treatments.
  *
  * Split into topic-sized [chunks] (rather than one long string) so
  * [com.hairconsultant.app.data.remote.gemini.HairKnowledgeRetriever] can embed and retrieve just
@@ -211,6 +214,174 @@ object HairKnowledgeBase {
                 dimension; very light blondes need heavy lifting and can look flat against deep
                 skin unless a bold contrast is the goal. Lightening dark hair several levels
                 needs bleaching and a colorist; going darker is gentler on the hair.
+            """.trimIndent()
+        ),
+        KnowledgeChunk(
+            title = "Barber terms: clipper guard numbers",
+            text = """
+                Barber terms - clipper guard numbers: the number is how much hair the clipper
+                leaves. #0 (no guard) about 1-2 mm, #1 about 3 mm (1/8 inch), #1.5 about 4.5 mm,
+                #2 about 6 mm (1/4 inch), #3 about 10 mm (3/8 inch), #4 about 13 mm (1/2 inch),
+                #5 about 16 mm, #6 about 19 mm, #7 about 22 mm, #8 about 25 mm (1 inch). Sizes vary
+                a little between clipper brands. "Skin" or "bald" means taken down to the skin
+                with a foil shaver or razor. Lower numbers show more scalp, so a #1-#2 on the
+                sides reads very short and clean, while #3-#4 keeps visible hair and grows out
+                more gently. Asking for a number is clearer than "short" or "a little off".
+            """.trimIndent()
+        ),
+        KnowledgeChunk(
+            title = "Barber terms: fades and tapers",
+            text = """
+                Barber terms - fades and tapers: a fade blends the sides and back from very short
+                (often skin) at the bottom to longer hair higher up. Its height is where the
+                shortest part starts: a low fade stays just above the ears and is the most
+                subtle; a mid fade starts around the temples; a high fade starts near the top of
+                the sides for the boldest contrast. A skin or bald fade goes down to bare skin; a
+                drop fade curves down behind the ear; a burst fade arcs around the ear and leaves
+                the back longer. A taper only shortens the sideburns and the neckline and keeps
+                more length on the sides: more conservative, office-friendly, and it grows out
+                more gracefully than a fade.
+            """.trimIndent()
+        ),
+        KnowledgeChunk(
+            title = "Barber terms: other cuts, finishes, and how to ask",
+            text = """
+                Barber terms - other cuts and finishes: an undercut clips the sides and back to
+                one short length with no blending, leaving a much longer top (a sharp, deliberate
+                disconnection). A line-up (edge-up, shape-up) sharpens the edges at the forehead,
+                temples and around the ears with a trimmer; it looks crisp but grows out within
+                days. The neckline can be blocked (a straight squared line, sharp but untidy
+                soonest), rounded, or tapered (fading into the neck, the most natural grow-out).
+                Scissor-over-comb blends the sides with scissors for a softer finish than
+                clippers; texturizing (point cutting, thinning shears) removes bulk and adds
+                movement. How to ask a barber: bring a photo, give the guard number for the
+                sides, fade or taper and its height, how much length to keep on top (in inches or
+                centimetres), the neckline, and mention cowlicks or a crown swirl.
+            """.trimIndent()
+        ),
+        KnowledgeChunk(
+            title = "Beard styles by face shape",
+            text = """
+                Beard styles by face shape: a beard reshapes the jaw and chin, using the same
+                balancing idea as a haircut. Round face: keep the cheeks and sides short and let
+                the chin grow longer and slightly squared (short boxed beard with a longer chin,
+                goatee, extended goatee, Van Dyke) to add length; avoid wide, full sides. Square
+                face: soften the strong jaw with a beard that is rounded or a little fuller at
+                the chin (circle beard, rounded full beard) and shorter on the sides. Heart face:
+                add weight at the chin and jaw to balance the wider forehead (full beard,
+                Garibaldi, fuller short boxed beard). Diamond face: fuller at the chin and jaw,
+                kept short high on the cheeks so the cheekbones don't look wider. Oval face: most
+                styles suit it; keep the shape balanced. Stubble (3-5 days of growth) adds jaw
+                definition on any face shape. With a fade haircut, the sideburns can be faded
+                into the beard (a beard fade) so the two connect smoothly.
+            """.trimIndent()
+        ),
+        KnowledgeChunk(
+            title = "Beard care, patchy beards and trims",
+            text = """
+                Beard care: set the neckline about one to two finger-widths above the Adam's apple
+                (trimming it higher makes the jaw look weaker), and keep the cheek line natural or
+                only slightly lowered. Give a new beard 4-6 weeks before judging gaps, since
+                patches often fill in; a patchy beard looks fuller kept short (heavy stubble or a
+                short boxed beard) or in a style centred on the chin and mustache (goatee, Van
+                Dyke). Wash it 2-3 times a week with a gentle beard wash, and use beard oil or
+                balm daily to soften the hair and moisturize the skin underneath, which prevents
+                itch and beard flakes. Trims: stubble every 2-3 days, short beards weekly, longer
+                beards every 2-4 weeks to keep the shape. Curly beard hair is prone to razor bumps
+                and ingrown hairs; not shaving too close and shaving with the grain helps, and
+                painful or infected bumps need a dermatologist.
+            """.trimIndent()
+        ),
+        KnowledgeChunk(
+            title = "Hair products: what each one does",
+            text = """
+                Hair products - what each does: pomade gives shine and smooth, slick control
+                (oil-based resists water but needs repeated washing to remove; water-based washes
+                out easily and can be re-wet to restyle). Wax: medium-firm, pliable hold with low
+                to medium shine. Clay: strong hold with a matte finish that adds thickness and
+                texture, ideal for textured short cuts like a French crop or quiff. Paste: medium
+                hold, low to medium shine, flexible, an all-rounder for short and medium cuts.
+                Cream: light hold with a natural finish that tames frizz on longer, wavy or curly
+                hair. Gel: strong hold and a wet look that dries hard; on curls, scrunching it
+                once dry keeps the definition without the crunch. Mousse: light hold and volume
+                at the roots, applied to damp hair before blow-drying. Sea salt spray: gritty,
+                beachy texture as a pre-styler, but drying if used daily. Hairspray: finishing
+                hold. Leave-in conditioner and curl cream: moisture, detangling and curl
+                definition. Heat protectant: before any blow-drying, flat-ironing or curling.
+            """.trimIndent()
+        ),
+        KnowledgeChunk(
+            title = "Hair products: choosing for hair type and climate",
+            text = """
+                Hair products - choosing them: fine or thin hair needs lightweight, matte
+                products (clay, paste, mousse, sea salt spray) in small amounts; heavy oils, wax
+                and oil-based pomade weigh it down and make the scalp show. Thick or coarse hair
+                handles stronger hold (pomade, wax, firm cream). Curly and wavy hair needs
+                moisture first (leave-in conditioner, curl cream), then gel or mousse for
+                definition, applied to very wet hair and not brushed once dry; sulfate-free
+                shampoo keeps curls and chemically treated hair from drying out. In hot, humid
+                weather, matte clays and stronger-hold products keep their shape better, an
+                anti-frizz cream or serum helps waves and curls, and water-based products soften
+                with sweat. How to apply: start with a fingertip-sized amount, warm it between
+                the palms, work it in from back to front and roots to ends, then shape; adding
+                more is easier than removing too much. Heavy product build-up makes hair limp; an
+                occasional clarifying shampoo removes it (less often on coloured hair).
+            """.trimIndent()
+        ),
+        KnowledgeChunk(
+            title = "Scalp care: dandruff, oily and dry scalp",
+            text = """
+                Scalp care: losing about 50-100 hairs a day is normal. Dandruff (white or
+                yellowish flakes, often itchy) comes from an overgrowth of a yeast that lives on
+                every scalp, not from being dirty. Over-the-counter dandruff shampoos with zinc
+                pyrithione, selenium sulfide, ketoconazole, salicylic acid or coal tar control
+                it: leave the lather on for about 5 minutes, use it 2-3 times a week until it
+                clears, then less often, and switch ingredients if one stops working. An oily
+                scalp can be washed daily with a gentle shampoo, keeping heavy oils and pomade
+                off the roots. A dry, tight scalp with small fine flakes does better with less
+                frequent washing, lukewarm water and a moisturizing shampoo. Short cuts and
+                thinning hair leave the scalp open to sunburn, so a hat or a scalp sunscreen
+                helps outdoors. Avoid chemical treatments (rebonding, perms, colour) on an
+                irritated or broken scalp. See a dermatologist if flaking or itch doesn't improve
+                after a few weeks of dandruff shampoo, or with red, swollen, crusted or painful
+                patches.
+            """.trimIndent()
+        ),
+        KnowledgeChunk(
+            title = "Thinning hair and hair loss",
+            text = """
+                Thinning hair and hair loss: gradual thinning that runs in the family is very
+                common - in men a receding hairline at the temples or a thinning crown, in women
+                a widening part. Effective treatments exist and work best started early, so a
+                dermatologist should confirm the cause and recommend one. Heavy shedding that
+                starts 2-3 months after high stress, an illness or high fever, childbirth,
+                surgery or crash dieting is usually temporary and grows back within months. Tight
+                ponytails, buns, braids and extensions pull at the hairline and can cause lasting
+                loss over time, so loosen and vary them. Hair snapping partway along its length
+                is breakage from heat, bleach or chemical treatments, not loss from the root. See
+                a dermatologist promptly for sudden or patchy loss (round bald spots), hair coming
+                out in clumps, or loss with itching, pain, redness or scaling. Cuts that make
+                thinning less visible: shorter is better - a buzz cut, or a short textured crop
+                or French crop with a matte product; avoid comb-overs and long, flat, heavy
+                styles. For women, blunt bob or lob lines make the ends look thicker, soft layers
+                add volume, and moving the part helps; very long, fine hair looks thinnest at the
+                ends.
+            """.trimIndent()
+        ),
+        KnowledgeChunk(
+            title = "Trim schedule: how often each cut needs a trim",
+            text = """
+                Trim schedule: skin and bald fades need a clean-up every 1-2 weeks to stay crisp,
+                other fades and short tapered cuts every 2-4 weeks, and a buzz cut every 1-3
+                weeks (easy to keep up at home with clippers). Short cuts without a fade (crew
+                cut, side part, French crop) last about 4-6 weeks, medium men's cuts (quiff,
+                pompadour, curtains) about 4-8 weeks. A pixie needs a trim every 4-6 weeks, bobs
+                and lobs every 6-8 weeks to keep their line, and a fringe or bangs every 2-4 weeks
+                between full cuts. Long hair can go 8-12 weeks, mainly to remove split ends;
+                curly hair about 8-12 weeks, cut dry. Rebonded or permed hair needs a trim every
+                6-8 weeks. Trimming doesn't make hair grow faster, since growth happens at the
+                scalp, but a light "dusting" every 10-12 weeks while growing hair out stops split
+                ends from travelling up and breaking off the length.
             """.trimIndent()
         )
     )
