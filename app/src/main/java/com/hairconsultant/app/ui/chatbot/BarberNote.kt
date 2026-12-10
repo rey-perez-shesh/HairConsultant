@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hairconsultant.app.data.analysis.HairLengthScale
+import com.hairconsultant.app.data.remote.gemini.withoutMarkdown
 import com.hairconsultant.app.domain.model.ChatMessage
 import com.hairconsultant.app.domain.model.FaceShape
 import com.hairconsultant.app.domain.model.HairLength
@@ -98,7 +99,7 @@ internal fun BarberNote(
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(message.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                Text(message.text.withoutMarkdown(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     WellImage(
                         model = haircut.imageUrl,

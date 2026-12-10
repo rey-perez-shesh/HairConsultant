@@ -137,7 +137,11 @@ class GeminiChatRepositoryImpl(
                             putJsonArray("parts") {
                                 add(
                                     buildJsonObject {
-                                        put("text", "Context the app already knows for certain:\n$context\n\nUser: $userMessage")
+                                        put(
+                                            "text",
+                                            "Context the app already knows for certain:\n$context\n\nUser: $userMessage\n\n" +
+                                                "Language for your reply: ${ReplyLanguage.of(userMessage).instruction}"
+                                        )
                                     }
                                 )
                             }
@@ -157,7 +161,7 @@ class GeminiChatRepositoryImpl(
             val request = GeminiEndpoint.post("gemini-2.5-flash:generateContent", requestJson.toString())
 
             val responseBody = httpClient.awaitBody(request)
-            extractText(responseBody)
+            extractText(responseBody).withoutMarkdown()
         }
     }
 
@@ -301,7 +305,9 @@ class GeminiChatRepositoryImpl(
                                                     append("Summary of earlier conversations (background only):\n$conversationSummary\n\n")
                                                 }
                                                 append("This consultation:\n$transcript\n\n")
-                                                append("Catalog candidates (already narrowed to the user's stated parameters):\n$catalog")
+                                                append("Catalog candidates (already narrowed to the user's stated parameters):\n$catalog\n\n")
+                                                val lastSaid = consultation.lastOrNull { it.sender == ChatSender.USER }?.text.orEmpty()
+                                                append("Language for the message: ${ReplyLanguage.of(lastSaid).instruction}")
                                             }
                                         )
                                     }
@@ -332,7 +338,7 @@ class GeminiChatRepositoryImpl(
     private fun parseRankedHaircuts(json: String): RankedHaircuts {
         val obj = Json.parseToJsonElement(json).jsonObject
         val ids = obj["ids"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim() }.orEmpty()
-        val explanation = obj["message"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val explanation = obj["message"]?.jsonPrimitive?.contentOrNull?.withoutMarkdown()?.trim().orEmpty()
         if (ids.isEmpty() || explanation.isEmpty()) error("Gemini ranking was missing ids or message: $json")
         return RankedHaircuts(ids, explanation)
     }
@@ -406,9 +412,9 @@ class GeminiChatRepositoryImpl(
             "message" is shown in the chat above the {count} style pictures: one short opening
             sentence tying the picks to what the user asked for, then one sentence per pick in the
             same order, naming each style exactly as written in the candidate list and saying why
-            it fits. Plain text, no markdown, no bullet characters. Write it in the language the
-            user used in this consultation (English, Tagalog, or Taglish), keeping style names
-            exactly as written in the candidate list.
+            it fits. Plain text, no markdown, no asterisks, no bullet characters. Write it in the
+            language given as "Language for the message" at the end of the user's input, keeping
+            style names exactly as written in the candidate list.
         """.trimIndent()
 
         val EXTRACT_PREFERENCES_INSTRUCTIONS: String = """
@@ -439,8 +445,9 @@ class GeminiChatRepositoryImpl(
             don't start over or restate what's unchanged. Keep only durable facts: confirmed face
             shape, hair length/texture, treatments discussed, styles the user liked, disliked, or
             ruled out, and any stated preferences or constraints (budget, lifestyle, maintenance).
-            Drop pleasantries and small talk. Write it as a short paragraph, not a list. Output
-            only the updated summary text, nothing else.
+            Drop pleasantries and small talk. Write it as a short paragraph, not a list, always in
+            English (even when the conversation is in Tagalog or Taglish). Output only the updated
+            summary text, nothing else.
         """.trimIndent()
 
         val INSTRUCTIONS: String = """
@@ -476,9 +483,13 @@ class GeminiChatRepositoryImpl(
             - If none of the knowledge above actually answers the question, say so plainly instead
               of guessing.
             - Keep replies conversational and concise: 2-4 sentences, no headers or bullet lists.
-            - Reply in the language of the user's latest message: English, Tagalog, or Taglish (the
-              everyday mix of both), matching how they write. Never translate catalog style names
-              (the app matches them exactly), and keep barber terms like "fade" or "#2" as they are.
+              Plain text only: no markdown, and never wrap words in asterisks for bold or italics
+              (the chat shows them as-is).
+            - Reply in the language given as "Language for your reply" at the end of the user's
+              message: English unless the user wrote in Tagalog or Taglish (the everyday mix of
+              both), even if earlier messages were in another language. Never translate catalog
+              style names (the app matches them exactly), and keep barber terms like "fade" or
+              "#2" as they are.
         """.trimIndent()
     }
 }

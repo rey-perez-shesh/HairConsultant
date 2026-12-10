@@ -41,9 +41,9 @@ interface ChatHistoryRepository {
      * What to actually send Gemini for this user's next reply: a bounded recent-messages window
      * plus a rolling summary standing in for everything older than it, rather than [fullHistory]
      * replayed verbatim — so the request size stops growing once a conversation passes the window,
-     * no matter how long-lived it gets. Folds any newly-aged-out messages into the stored summary
-     * (one summarization call) only when the window has actually advanced past what was already
-     * summarized; otherwise reuses the summary already on disk.
+     * no matter how long-lived it gets. Folds newly-aged-out messages into the stored summary (one
+     * summarization call) in batches of [SUMMARY_BATCH_SIZE], replaying them verbatim until a batch
+     * fills up, so most replies cost a single AI call; otherwise reuses the summary already on disk.
      */
     suspend fun conversationContextForReply(userId: String, fullHistory: List<ChatMessage>): ConversationContext
 }
@@ -109,6 +109,12 @@ class ChatHistoryRepositoryImpl(
         if (newlyAgedOut.isEmpty()) {
             return ConversationContext(summary = stored?.summaryText, recentMessages = recentMessages)
         }
+        if (newlyAgedOut.size < SUMMARY_BATCH_SIZE) {
+            // Every summary is an extra AI call on top of the reply, and the free AI tier only
+            // allows a few calls a minute: fold aged-out messages in batches instead, replaying
+            // them verbatim until then so nothing drops out of the context meanwhile.
+            return ConversationContext(summary = stored?.summaryText, recentMessages = newlyAgedOut + recentMessages)
+        }
 
         val updatedSummary = geminiChatRepository.summarizeConversation(stored?.summaryText, newlyAgedOut).getOrNull()
         if (updatedSummary != null) {
@@ -122,8 +128,16 @@ class ChatHistoryRepositoryImpl(
             )
         }
         // On failure, keep the stale-but-still-useful stored summary rather than blocking this
-        // reply on it — the un-folded messages just get retried on the next call.
-        return ConversationContext(summary = updatedSummary ?: stored?.summaryText, recentMessages = recentMessages)
+        // reply on it, with the latest un-folded messages replayed verbatim; they're retried on
+        // the next call.
+        return if (updatedSummary != null) {
+            ConversationContext(summary = updatedSummary, recentMessages = recentMessages)
+        } else {
+            ConversationContext(
+                summary = stored?.summaryText,
+                recentMessages = newlyAgedOut.takeLast(SUMMARY_BATCH_SIZE) + recentMessages
+            )
+        }
     }
 
     private companion object {
@@ -133,6 +147,9 @@ class ChatHistoryRepositoryImpl(
         const val RECENT_WINDOW_SIZE = 20
     }
 }
+
+/** Aged-out messages wait for this many (five questions and answers) before one summary call folds them in. */
+internal const val SUMMARY_BATCH_SIZE = 10
 
 private fun HaircutEntity.toHaircutOrNull(): Haircut? = toDomain()
 

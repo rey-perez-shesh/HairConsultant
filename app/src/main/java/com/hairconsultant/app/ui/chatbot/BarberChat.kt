@@ -74,6 +74,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import com.hairconsultant.app.data.remote.gemini.withoutMarkdown
 import com.hairconsultant.app.domain.model.ChatMessage
 import com.hairconsultant.app.domain.model.ChatSender
 import com.hairconsultant.app.domain.model.FaceShape
@@ -281,7 +282,7 @@ private fun MessageItem(
                 onTryOn = onTryOn,
                 onBarberCard = onBarberCard
             )
-            else -> BotBubble(message.text)
+            else -> BotBubble(message.text.withoutMarkdown())
         }
         if (showChips) QuickReplies(message.quickReplies, onQuickReplySelected)
     }

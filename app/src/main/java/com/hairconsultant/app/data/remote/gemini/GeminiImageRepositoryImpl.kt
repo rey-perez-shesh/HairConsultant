@@ -46,10 +46,12 @@ class GeminiImageRepositoryImpl(
     private val hairChange: HairChangeDetector? = null,
     // Image generation routinely takes 20-60s (far past OkHttp's 10s defaults), so this client
     // needs its own generous timeouts rather than sharing NetworkModule's backend-API client.
+    // The read timeout covers the geminiProxy retrying a busy free image model (it answers
+    // within 110 s), so a slow but finished picture isn't dropped.
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
-        .readTimeout(90, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
         .build()
 ) : GeminiImageRepository {
 
