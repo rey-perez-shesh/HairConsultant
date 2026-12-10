@@ -92,8 +92,9 @@ class RegisterViewModel(
                         createdAtEpochMillis = System.currentTimeMillis()
                     )
                 ).onFailure { error ->
+                    android.util.Log.w("Register", "Profile save to the cloud failed", error)
                     profileSyncWarning = "Your account was created, but your profile couldn't be saved to the " +
-                        "cloud (${error.message}). It's kept on this phone and will be uploaded automatically " +
+                        "cloud just now. It's kept on this phone and will be uploaded automatically " +
                         "the next time you log in here."
                 }
                 // Firebase signs the new user in automatically; sign back out so registration

@@ -263,7 +263,7 @@ class GeminiImageRepositoryImpl(
                     if (it.isSuccessful) {
                         cont.resume(body)
                     } else {
-                        cont.resumeWithException(IOException("Gemini request failed (${it.code}): $body"))
+                        cont.resumeWithException(GeminiHttpException(it.code, body))
                     }
                 }
             }

@@ -1,5 +1,7 @@
 package com.hairconsultant.app.ui.home
 
+import android.util.Log
+import com.hairconsultant.app.data.remote.gemini.friendlyAiProblem
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.hairconsultant.app.data.remote.firebase.AuthRepository
@@ -182,10 +184,8 @@ class HomeViewModel(
         chatRepository.reply(conversation.recentMessages, text, context, conversation.summary)
             .onSuccess { reply -> chatBot.pushBotMessage(reply, haircutOptions = haircutsNamedIn(reply, catalog)) }
             .onFailure { error ->
-                chatBot.pushBotMessage(
-                    "I couldn't reach the AI consultant right now (${error.message}). " +
-                        "Try the Face Scan or Image Upload tab for a personalized match in the meantime."
-                )
+                Log.w("Home", "Chat reply failed", error)
+                chatBot.pushBotMessage("Sorry, I couldn't answer that. ${friendlyAiProblem(error)}")
             }
     }
 }

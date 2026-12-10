@@ -1,5 +1,7 @@
 package com.hairconsultant.app.ui.facescan
 
+import com.hairconsultant.app.data.remote.gemini.isConnectionOrServiceProblem
+import com.hairconsultant.app.data.remote.gemini.friendlyAiProblem
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.hairconsultant.app.data.analysis.FaceAnalyzer
@@ -162,7 +164,11 @@ class FaceScanViewModel(
             } catch (error: Exception) {
                 chatBot.setOpen(true)
                 _uiState.update { it.copy(stage = FaceScanStage.IDLE) }
-                chatBot.pushBotMessage("Scan failed (${error.message}). Please try again.")
+                android.util.Log.w("FaceScan", "Scan failed", error)
+                chatBot.pushBotMessage(
+                    if (isConnectionOrServiceProblem(error)) "The scan didn't finish. ${friendlyAiProblem(error)}"
+                    else "The scan didn't work that time. Please try again."
+                )
             } finally {
                 frame?.recycle()
             }
@@ -222,10 +228,8 @@ class FaceScanViewModel(
                 chatBot.pushBotMessage(reply, haircutOptions = pictures, quickReplies = quickReplies)
             }
             .onFailure { error ->
-                chatBot.pushBotMessage(
-                    "I couldn't reach the AI consultant right now (${error.message}).",
-                    quickReplies = quickReplies
-                )
+                android.util.Log.w("FaceScan", "Chat reply failed", error)
+                chatBot.pushBotMessage("Sorry, I couldn't answer that. ${friendlyAiProblem(error)}", quickReplies = quickReplies)
             }
     }
 
@@ -457,9 +461,10 @@ class FaceScanViewModel(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
+            android.util.Log.w("FaceScan", "Matching failed", error)
             _uiState.update { it.copy(stage = FaceScanStage.CONSULTING) }
             chatBot.pushBotMessage(
-                "I couldn't put your matches together (${error.message}). Tap \"$CONFIRM_LABEL\" to try again.",
+                "I couldn't put your matches together. ${friendlyAiProblem(error)}",
                 quickReplies = listOf(CONFIRM_LABEL)
             )
         }

@@ -1,5 +1,7 @@
 package com.hairconsultant.app.ui.imageupload
 
+import com.hairconsultant.app.data.remote.gemini.isConnectionOrServiceProblem
+import com.hairconsultant.app.data.remote.gemini.friendlyAiProblem
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -175,7 +177,11 @@ class ImageUploadViewModel(
                 chatBot.pushBotMessage(error.message ?: "I couldn't find a face in that photo. Try another one.")
             } catch (error: Exception) {
                 _uiState.update { it.copy(stage = ImageUploadStage.IDLE) }
-                chatBot.pushBotMessage("Could not analyze that photo (${error.message}). Please try another.")
+                Log.w(TAG, "Photo analysis failed", error)
+                chatBot.pushBotMessage(
+                    if (isConnectionOrServiceProblem(error)) "I couldn't analyze that photo. ${friendlyAiProblem(error)}"
+                    else "I couldn't analyze that photo. Please try another one."
+                )
             }
         }
     }
@@ -233,10 +239,8 @@ class ImageUploadViewModel(
                 chatBot.pushBotMessage(reply, haircutOptions = pictures, quickReplies = quickReplies)
             }
             .onFailure { error ->
-                chatBot.pushBotMessage(
-                    "I couldn't reach the AI consultant right now (${error.message}).",
-                    quickReplies = quickReplies
-                )
+                Log.w(TAG, "Chat reply failed", error)
+                chatBot.pushBotMessage("Sorry, I couldn't answer that. ${friendlyAiProblem(error)}", quickReplies = quickReplies)
             }
     }
 
@@ -484,9 +488,10 @@ class ImageUploadViewModel(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
+            Log.w(TAG, "Matching failed", error)
             _uiState.update { it.copy(stage = ImageUploadStage.CONSULTING) }
             chatBot.pushBotMessage(
-                "I couldn't put your matches together (${error.message}). Tap \"$CONFIRM_LABEL\" to try again.",
+                "I couldn't put your matches together. ${friendlyAiProblem(error)}",
                 quickReplies = listOf(CONFIRM_LABEL)
             )
         }
@@ -639,11 +644,10 @@ class ImageUploadViewModel(
                 uploadResultAndPersist(haircut, key, generatedUri)
             }.onFailure { error ->
                 if (!stillSelected) return@onFailure
-                _uiState.update { it.copy(isGenerating = false, generationError = error.message) }
-                chatBot.pushBotMessage(
-                    "I couldn't generate that preview yet (${error.message}). " +
-                        "Showing the style's reference photo instead."
-                )
+                Log.w(TAG, "Preview generation failed", error)
+                val problem = friendlyAiProblem(error)
+                _uiState.update { it.copy(isGenerating = false, generationError = problem) }
+                chatBot.pushBotMessage("I couldn't make that preview, so here's the style's reference photo instead. $problem")
                 persistConsultation(selectedHaircut = haircut)
             }
         }
